@@ -1,0 +1,5 @@
+node_modules/
+fineport-baseline/
+customer-data/
+*.log
+.env
