@@ -1,0 +1,97 @@
+{
+  "format": "fineport.baseline.v1",
+  "tool": {
+    "name": "fineport-baseline",
+    "version": "0.1.0"
+  },
+  "node_version": "v22.19.0",
+  "platform": "darwin-arm64",
+  "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+  "base_url_host": "api.openai.com",
+  "settings": {
+    "temperature_mode": "zero",
+    "max_completion_tokens": null,
+    "seed": null,
+    "logprobs": false,
+    "concurrency": 4,
+    "max_retries": 6,
+    "timeout_sec": 60,
+    "max_wait_sec": 300,
+    "repeat": 20,
+    "skip_files": false,
+    "system_prompt_file": "system.txt",
+    "system_prompt_sha256": "6c8d7edb0584475829892ecce0de704738a74af4c9daff843e3ef3de5599ea42"
+  },
+  "prompts_file": {
+    "path": "prompts.jsonl",
+    "sha256": "4f2a7c1d9e8b3a6f5c0d2e1b4a7f9c8e3d6b5a2f1e0c9d8b7a6f5e4d3c2b1a09",
+    "lines": 501
+  },
+  "answers_file": {
+    "sha256": "9c1e5b7a3d2f8e6c4b0a1d9f7e5c3b2a8d6f4e1c0b9a7d5e3f2c1b8a6d4e2f07",
+    "records": 500
+  },
+  "counts": {
+    "ok": 500,
+    "failed": 0,
+    "skipped_resumed": 497
+  },
+  "fine_tune": {
+    "job_found": true,
+    "job_id": "ftjob-AbC123dEf456",
+    "pages_scanned": 1,
+    "error": null,
+    "files": [
+      {
+        "id": "file-Tr41n1ngF1l3",
+        "kind": "training",
+        "status": "refused",
+        "saved_as": null,
+        "bytes": null,
+        "reason": "400 Not allowed to download files of purpose: fine-tune"
+      },
+      {
+        "id": "file-R3su1tF1l3",
+        "kind": "result",
+        "status": "saved",
+        "saved_as": "training-files/result-file-R3su1tF1l3-step_metrics.csv",
+        "bytes": 48213,
+        "reason": null
+      }
+    ]
+  },
+  "repeat": {
+    "requested": 20,
+    "sent": 20,
+    "ok": 20,
+    "identical_output": 19,
+    "seed": 2718281828,
+    "stopped_reason": null
+  },
+  "started_at": "2026-11-23T18:04:01.003Z",
+  "finished_at": "2026-11-23T18:31:47.552Z",
+  "runs": [
+    {
+      "started_at": "2026-11-23T18:04:01.003Z",
+      "finished_at": "2026-11-23T18:22:10.918Z",
+      "interrupted": false,
+      "stopped_reason": null,
+      "counts": {
+        "ok": 497,
+        "failed": 3,
+        "skipped_resumed": 0
+      }
+    },
+    {
+      "started_at": "2026-11-23T18:30:02.441Z",
+      "finished_at": "2026-11-23T18:31:47.552Z",
+      "interrupted": false,
+      "stopped_reason": null,
+      "counts": {
+        "ok": 3,
+        "failed": 0,
+        "skipped_resumed": 497
+      }
+    }
+  ]
+}
