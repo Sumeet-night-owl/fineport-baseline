@@ -3,3 +3,4 @@ fineport-baseline/
 customer-data/
 *.log
 .env
+.claude/docs-denylist.txt
