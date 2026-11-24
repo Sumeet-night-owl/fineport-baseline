@@ -1,0 +1,459 @@
+# fineport.baseline.v1 output format
+
+This document defines what `fineport-baseline` writes to its output folder. It's the contract between this tool, the Fineport scorer and anything else that reads a baseline.
+
+**The Fineport scorer reads `answers.jsonl` and ignores unknown fields.** It also reads `manifest.json` and, when present, `repeats.jsonl`.
+
+The JSON Schemas in [`schema/`](schema/) define the same fields as the tables below. A test (`test/format.test.js`) checks that this document and the schemas agree field-for-field, and that the examples here validate.
+
+| File | Schema |
+| -- | -- |
+| `answers.jsonl` (each line) | [`schema/answer.v1.schema.json`](schema/answer.v1.schema.json) |
+| `repeats.jsonl` (each line) | [`schema/repeat.v1.schema.json`](schema/repeat.v1.schema.json) |
+| `manifest.json` | [`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json) |
+
+The schemas use JSON Schema draft 2020-12.
+
+## Validation
+
+- **The recorder's tests validate strictly.** Every record and manifest in the test suite is checked against the schemas with unknown fields rejected, in every object whose fields this document defines. That way fineport-baseline can never write a field that isn't documented here.
+- **The scorer validates leniently.** It checks required fields and types, and ignores unknown fields. That way a newer recorder can add v1 fields without breaking an older scorer. Any other reader should do the same.
+- `request`, `response`, `reference`, `metadata` and `usage` are free-form (their contents come from the customer or from OpenAI), so they're open in both modes.
+
+The schemas themselves are written for lenient reading (`additionalProperties: true`). Strict mode is an option of the test validator: `validate(schema, value, { strict: true })` in `test/helpers/validate.js`.
+
+## Output folder
+
+```
+<out>/                          # default ./fineport-baseline
+├── answers.jsonl               # one record per prompt
+├── manifest.json               # run info, settings, counts, checksums
+├── fine-tune-job.json          # the OpenAI job that produced the model, if found
+├── fine-tune-checkpoints.json  # the job's checkpoints, if available
+├── files-list.json             # your fine-tune files, only if the job wasn't found
+├── repeats.jsonl               # re-asked sample of prompts, if --repeat > 0
+├── .gitignore                  # contains `*` so the folder is never committed
+└── training-files/             # downloaded training / validation / result files
+```
+
+- `fine-tune-job.json`, `fine-tune-checkpoints.json` and `files-list.json` are the OpenAI API responses, saved unchanged and pretty-printed. This format doesn't define their contents.
+- Files in `training-files/` are named `<kind>-<file id>-<filename>`, where `kind` is `training`, `validation` or `result` and the filename keeps only `[A-Za-z0-9._-]` (other characters become `_`, max 100 characters).
+- On POSIX systems the folder is created with mode `0700` and every file in it with mode `0600`. The folder holds production prompts and answers.
+- `.gitignore` is only written if the folder doesn't already have one.
+
+## answers.jsonl
+
+- UTF-8, one JSON object per line, each line ending with `\n`.
+- One record per prompt, ordered by `line`. While a run is in progress the file may hold several records for the same `id`. At the end of every run (including interrupted ones) it's compacted to the latest record per `id`. Readers that open a file mid-run should keep the last record per `id`.
+- A truncated last line can only come from a crash mid-write. Readers should skip it.
+- Every v1.0 field below is always present. Fields that don't apply are `null`, never missing. Fields added later in v1 are optional and marked as such (see [Compatibility rules](#compatibility-rules)).
+
+### Answer record
+
+<!-- fields:answer -->
+| Field | Type | Notes |
+| -- | -- | -- |
+| `format` | `"fineport.baseline.v1"` | On every record. |
+| `id` | string | The prompt line's `id` (converted with `String()`), or a content id `h-<12 hex>`. See [Prompt ids](#prompt-ids). |
+| `request_sha256` | string | SHA-256 (64 lowercase hex characters) of the canonical input request. See [request_sha256](#request_sha256). |
+| `line` | integer ≥ 1 | 1-based line number in the prompts file. Blank lines count. |
+| `status` | `"ok"` or `"failed"` | `ok`: the API returned a completion. `failed`: it didn't; see `error`. |
+| `request` | object | The exact Chat Completions request body sent, after fineport-baseline's overrides (see below). Never contains the API key. |
+| `response` | object or null | The full response body of the last attempt. For a failed request this is OpenAI's error body, if one was received. `null` if no response arrived (network error, timeout). |
+| `output_text` | string or null | `response.choices[0].message.content`. `null` when failed, or when the model returned no text content (for example only tool calls or a refusal). |
+| `finish_reason` | string or null | `response.choices[0].finish_reason`: `stop`, `length`, `tool_calls`, `content_filter` (or the deprecated `function_call`). |
+| `reference` | object or null | The trailing `assistant` message removed from the prompt line (training-file format), stored as given. Not sent to the API. |
+| `metadata` | object or null | The prompt line's `metadata` object. Saved here, never sent to the API. |
+| `usage` | object or null | `response.usage`: `prompt_tokens`, `completion_tokens`, `total_tokens` and the nested `*_details` objects. |
+| `system_fingerprint` | string or null | `response.system_fingerprint`: the backend configuration the model ran with. |
+| `error` | object or null | Why the prompt failed. `null` when `status` is `ok`. |
+| `error.source` | `"openai"` or `"fineport"` | `openai`: OpenAI returned this error, and `type` and `code` are its raw values. `fineport`: fineport-baseline decided the prompt failed (no response, timeout, or OpenAI asked for a retry wait longer than `--max-wait`). |
+| `error.type` | string or null | The raw error type, never rewritten. `source: "openai"`: OpenAI's `error.type` exactly as returned (`null` if the body had none, for example an HTML error page). `source: "fineport"`: `network_error`, `timeout` or `retry_wait_too_long`. |
+| `error.status` | integer or null | HTTP status of the last attempt. `null` if no response arrived. |
+| `error.code` | string or null | `source: "openai"`: OpenAI's `error.code` exactly as returned, or `null`. `source: "fineport"`: `null`. |
+| `error.message` | string | Human-readable message. Anything that looks like an API key is replaced with `sk-***`. |
+| `attempts` | integer ≥ 1 | Number of HTTP attempts, including retries. |
+| `started_at` | string | When the first attempt started. ISO-8601 UTC with milliseconds, as `Date.prototype.toISOString()` writes it. |
+| `finished_at` | string | When the last attempt finished. Same format. |
+| `latency_ms` | integer or null | Duration of the last attempt in milliseconds. `null` if it never got a response. |
+<!-- /fields:answer -->
+
+`status` and the other fields always agree:
+
+- `status: "ok"`: `response` is an object, `error` is `null`.
+- `status: "failed"`: `error` is an object. `output_text`, `finish_reason`, `usage` and `system_fingerprint` are `null`.
+
+#### What's in `request`
+
+`request` is the body as sent, which is the prompt line after these changes:
+
+1. `metadata` and a trailing `assistant` message are removed (saved as `metadata` and `reference`).
+2. A simple `{ "prompt": "..." }` line becomes `messages`: the `--system` prompt (if given) followed by a `user` message.
+3. fineport-baseline's overrides are applied: `model` is set to `--model`; `temperature` is set to `0` unless `--temperature keep`; `max_completion_tokens` is set when fineport-baseline applies a token limit (`settings.max_completion_tokens` in the manifest); `seed` is added if `--seed` is set; `logprobs: true` and `top_logprobs: 5` are added with `--logprobs`.
+
+With `--logprobs`, token log probabilities are in `response.choices[0].logprobs` (`content` and `refusal`, each an array of `{ token, logprob, bytes, top_logprobs }`). They aren't copied to a separate field.
+
+### Prompt ids
+
+- If the prompt line has an `id`, it's used, converted to a string with `String()`. Ids must be unique within the prompts file.
+- If it doesn't, the id is `h-` followed by the first 12 hex characters of `request_sha256`, for example `h-2e6f3ff2dcc9`. If several lines have identical content, the second gets `-2`, the third `-3`, and so on, in file order (`h-2e6f3ff2dcc9-2`).
+- Content ids stay the same when other lines are added, removed or reordered. Line numbers are never used as ids, because they shift when a line is deleted and would pair answers with the wrong prompts on resume.
+
+### request_sha256
+
+The SHA-256 of the canonical request body, computed from the prompt line **before** fineport-baseline's overrides (step 3 above). Resume uses it: a prompt is skipped only if its latest record is `ok` **and** its `request_sha256` matches. Editing a prompt's content re-sends it, even if its `id` is unchanged.
+
+**What is hashed**
+
+1. Parse the prompt line as JSON.
+2. For a simple `{ "prompt": ... }` line, replace `prompt` with `messages` as in step 2 above (the `--system` prompt first, if given, then the `user` message).
+3. Remove the top-level `id` and `metadata` keys and a trailing `assistant` message. Nothing else is removed, added or changed.
+
+**How it's serialized: RFC 8785 (JSON Canonicalization Scheme)**
+
+- **Key order:** object members are sorted by key at every depth, comparing keys as sequences of UTF-16 code units. That's JavaScript's default string sort. It is *not* Unicode code point order, and integer-like keys are *not* sorted as numbers: `"10"` sorts before `"9"`.
+- **Arrays** keep their original order.
+- **No whitespace:** no spaces, newlines or indentation between tokens. Separators are a bare `,` and `:`.
+- **Strings:** in double quotes. Only `"` (as `\"`), `\` (as `\\`) and U+0000–U+001F are escaped. Five of those use their short forms `\b`, `\t`, `\n`, `\f`, `\r`; the rest use `\u00xx` with lowercase hex. Everything else is written as raw characters, including non-ASCII, `/`, U+007F and U+2028. A string containing an unpaired surrogate is rejected.
+- **Numbers:** the ECMAScript Number-to-String form of the IEEE 754 double value, which is what `JSON.stringify` writes. `1.0` becomes `1`, `-0` becomes `0`, `1e21` becomes `1e+21`, `0.0000001` becomes `1e-7`. Integers larger than 2^53 lose precision, as they do in JavaScript.
+- **Literals:** `true`, `false`, `null`.
+- **Hash:** encode the text as UTF-8 (no BOM), take SHA-256, write it as 64 lowercase hex characters.
+
+**Implementations**
+
+- JavaScript: [`src/canonical-json.js`](src/canonical-json.js). `JSON.stringify` on a key-sorted copy is *not* enough: JavaScript objects always list integer-like keys first, in numeric order, which breaks the key order for `logit_bias` token ids.
+- Python: `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` is close but not identical. It writes `1.0` as `1.0` and sorts keys by code point. Use an RFC 8785 implementation instead, and check it against the vectors below.
+
+**Test vectors.** Any implementation must reproduce these exactly. The test suite checks them against `src/canonical-json.js`.
+
+<!-- vectors:request_sha256 -->
+Vector 1: the prompt behind the [example record](#example-record). `id`, `metadata` and the trailing `assistant` message are removed.
+
+Input:
+```json
+{"id":"t-14","messages":[{"role":"system","content":"You are Acme support. Classify the ticket."},{"role":"user","content":"My order arrived broken. Can I get a refund?"},{"role":"assistant","content":"refund"}],"metadata":{"expected_label":"refund"}}
+```
+Canonical:
+```json
+{"messages":[{"content":"You are Acme support. Classify the ticket.","role":"system"},{"content":"My order arrived broken. Can I get a refund?","role":"user"}]}
+```
+SHA-256: `d60aff1d1c4f0e70ec55952f736bce5b9a0767c9a8bf674f931438fbf4f87e76`
+
+Vector 2: integer-like keys, a float written as `1.0`, non-ASCII text and escapes.
+
+Input:
+```json
+{"id":"v-2","temperature":1.0,"messages":[{"role":"user","content":"Café ☕ \"quoted\"\n😀"}],"logit_bias":{"9":5,"10":-100},"max_completion_tokens":256}
+```
+Canonical:
+```json
+{"logit_bias":{"10":-100,"9":5},"max_completion_tokens":256,"messages":[{"content":"Café ☕ \"quoted\"\n😀","role":"user"}],"temperature":1}
+```
+SHA-256: `cfe56a9bbbc8b01ceff5ecc61cb74e736bac7e267b54614efd9cf71ca45802fb`
+<!-- /vectors:request_sha256 -->
+
+### Example record
+
+<!-- example:answer -->
+```json
+{
+  "format": "fineport.baseline.v1",
+  "id": "t-14",
+  "request_sha256": "d60aff1d1c4f0e70ec55952f736bce5b9a0767c9a8bf674f931438fbf4f87e76",
+  "line": 14,
+  "status": "ok",
+  "request": {
+    "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+    "messages": [
+      { "role": "system", "content": "You are Acme support. Classify the ticket." },
+      { "role": "user", "content": "My order arrived broken. Can I get a refund?" }
+    ],
+    "temperature": 0
+  },
+  "response": {
+    "id": "chatcmpl-AbC123",
+    "object": "chat.completion",
+    "created": 1795461845,
+    "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+    "choices": [
+      {
+        "index": 0,
+        "message": { "role": "assistant", "content": "refund", "refusal": null, "annotations": [] },
+        "logprobs": null,
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 31,
+      "completion_tokens": 1,
+      "total_tokens": 32,
+      "prompt_tokens_details": { "cached_tokens": 0, "audio_tokens": 0 },
+      "completion_tokens_details": { "reasoning_tokens": 0, "audio_tokens": 0, "accepted_prediction_tokens": 0, "rejected_prediction_tokens": 0 }
+    },
+    "service_tier": "default",
+    "system_fingerprint": "fp_0a1b2c3d4e"
+  },
+  "output_text": "refund",
+  "finish_reason": "stop",
+  "reference": { "role": "assistant", "content": "refund" },
+  "metadata": { "expected_label": "refund" },
+  "usage": {
+    "prompt_tokens": 31,
+    "completion_tokens": 1,
+    "total_tokens": 32,
+    "prompt_tokens_details": { "cached_tokens": 0, "audio_tokens": 0 },
+    "completion_tokens_details": { "reasoning_tokens": 0, "audio_tokens": 0, "accepted_prediction_tokens": 0, "rejected_prediction_tokens": 0 }
+  },
+  "system_fingerprint": "fp_0a1b2c3d4e",
+  "error": null,
+  "attempts": 1,
+  "started_at": "2026-11-23T18:04:05.120Z",
+  "finished_at": "2026-11-23T18:04:05.734Z",
+  "latency_ms": 614
+}
+```
+
+## repeats.jsonl
+
+OpenAI models aren't perfectly deterministic, even at temperature 0. After the main run, fineport-baseline re-sends a random sample of `ok` prompts (`--repeat n`, default 20) with exactly the same `request` body. The scorer uses the result to measure how often the model disagrees with itself.
+
+Each line has the same shape as an answer record, with these differences:
+
+<!-- fields:repeat -->
+| Field | Type | Notes |
+| -- | -- | -- |
+| `id` | string | `<repeat_of_id>#r<repeat_index>`, for example `t-14#r1`. |
+| `repeat_of_id` | string | `id` of the original record in `answers.jsonl`. |
+| `repeat_index` | integer ≥ 1 | `1` for the first repeat of a prompt. |
+<!-- /fields:repeat -->
+
+`request`, `request_sha256`, `line`, `reference` and `metadata` are copied from the original record. The same compaction rules apply (latest record per `id`).
+
+## manifest.json
+
+Written at the end of every run, including interrupted runs and runs stopped by a fatal error. A resumed run updates it and appends to `runs`. Pretty-printed with 2-space indentation. It never contains the API key. Every v1.0 field below is always present; fields that don't apply are `null`.
+
+<!-- fields:manifest -->
+| Field | Type | Notes |
+| -- | -- | -- |
+| `format` | `"fineport.baseline.v1"` | |
+| `tool` | object | |
+| `tool.name` | `"fineport-baseline"` | |
+| `tool.version` | string | Version that wrote this manifest (the latest run). |
+| `node_version` | string | `process.version`, for example `v22.19.0`. |
+| `platform` | string | `os.platform()` and `os.arch()` joined with `-`, for example `darwin-arm64`. |
+| `model` | string | The `--model` id the answers came from. Resume refuses a different model (see [Resuming](#resuming-into-an-existing-folder)). |
+| `base_url_host` | string | Hostname of the API base URL only: `api.openai.com` in real runs. |
+| `settings` | object | The options this run used. |
+| `settings.temperature_mode` | `"zero"` or `"keep"` | `zero`: `--temperature 0` (temperature forced to 0). `keep`: `--temperature keep` (each line's own value is sent). Resume refuses a change. |
+| `settings.max_completion_tokens` | integer ≥ 1 or null | Token limit fineport-baseline set on every request, or `null` if it set none (each line's own limit, if any, is sent unchanged). Resume refuses a change. |
+| `settings.seed` | integer or null | `--seed`, or `null`. |
+| `settings.logprobs` | boolean | `--logprobs`. |
+| `settings.concurrency` | integer ≥ 1 | `--concurrency`. |
+| `settings.max_retries` | integer ≥ 0 | `--max-retries`. |
+| `settings.timeout_sec` | integer ≥ 1 | `--timeout`, per request. |
+| `settings.max_wait_sec` | integer ≥ 0 | `--max-wait`: the longest server-requested retry wait honoured. |
+| `settings.repeat` | integer ≥ 0 | `--repeat`. `0` means the repeat sample is off. |
+| `settings.skip_files` | boolean | `--skip-files`: job lookup and downloads skipped. |
+| `settings.system_prompt_file` | string or null | `--system` path as given, or `null`. For information only. |
+| `settings.system_prompt_sha256` | string or null | SHA-256 of the `--system` file's bytes, or `null` if no `--system` was given. Resume refuses a change. |
+| `prompts_file` | object | |
+| `prompts_file.path` | string | `--prompts` path as given. Not made absolute, so home-directory names don't leak. |
+| `prompts_file.sha256` | string | SHA-256 of the prompts file. |
+| `prompts_file.lines` | integer ≥ 0 | Number of lines in the file, blank lines included. |
+| `answers_file` | object | |
+| `answers_file.sha256` | string | SHA-256 of `answers.jsonl` after compaction. Lets anyone check the answers weren't edited afterwards. |
+| `answers_file.records` | integer ≥ 0 | Number of records in `answers.jsonl`. |
+| `counts` | object | |
+| `counts.ok` | integer ≥ 0 | `ok` records in the final `answers.jsonl`. |
+| `counts.failed` | integer ≥ 0 | `failed` records in the final `answers.jsonl`. |
+| `counts.skipped_resumed` | integer ≥ 0 | Prompts the latest run skipped because they already had a matching `ok` record. |
+| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` when `--skip-files` was used. |
+| `fine_tune.job_found` | boolean | Whether the job that created `model` was found. |
+| `fine_tune.job_id` | string or null | The job's id, if found. |
+| `fine_tune.pages_scanned` | integer ≥ 0 | Pages of `GET /fine_tuning/jobs` read while looking. |
+| `fine_tune.error` | object or null | Why the lookup failed (for example a 403), or `null`. Same shape as an answer record's `error`. |
+| `fine_tune.error.source` | `"openai"` or `"fineport"` | |
+| `fine_tune.error.type` | string or null | |
+| `fine_tune.error.status` | integer or null | |
+| `fine_tune.error.code` | string or null | |
+| `fine_tune.error.message` | string | |
+| `fine_tune.files` | array | Every file download attempted. Empty if the job wasn't found. |
+| `fine_tune.files[].id` | string | OpenAI file id. |
+| `fine_tune.files[].kind` | `"training"`, `"validation"` or `"result"` | |
+| `fine_tune.files[].status` | `"saved"`, `"refused"` or `"failed"` | `refused`: OpenAI returned a 4xx. `failed`: the download broke off. |
+| `fine_tune.files[].saved_as` | string or null | Path relative to the output folder, if saved. |
+| `fine_tune.files[].bytes` | integer or null | Size of the saved file. |
+| `fine_tune.files[].reason` | string or null | Why it wasn't saved. |
+| `repeat` | object or null | Repeat-sample summary. `null` when `settings.repeat` is `0` or no prompt was `ok`. |
+| `repeat.requested` | integer ≥ 0 | `min(settings.repeat, ok prompts)`. |
+| `repeat.sent` | integer ≥ 0 | Repeats sent (including ones from earlier runs). |
+| `repeat.ok` | integer ≥ 0 | Repeats with `status: "ok"`. |
+| `repeat.identical_output` | integer ≥ 0 | Repeats whose `output_text` exactly matched the original answer. A quick signal only; the scorer compares at field level. |
+| `repeat.seed` | integer | Seed of the shuffle that picked the sample, so it can be reproduced. Reused on resume. |
+| `repeat.stopped_reason` | string or null | Why the sample stopped early (for example `insufficient_quota`), or `null`. |
+| `started_at` | string | Start of the first run. ISO-8601 UTC. |
+| `finished_at` | string | End of the latest run. ISO-8601 UTC. |
+| `runs` | array | One entry per invocation, oldest first. |
+| `runs[].started_at` | string | |
+| `runs[].finished_at` | string | |
+| `runs[].interrupted` | boolean | `true` if the run was stopped with Ctrl-C. |
+| `runs[].stopped_reason` | string or null | Why a fatal error stopped the run (for example `insufficient_quota`), or `null`. |
+| `runs[].counts` | object | What this invocation did. |
+| `runs[].counts.ok` | integer ≥ 0 | Prompts this run sent that came back `ok`. |
+| `runs[].counts.failed` | integer ≥ 0 | Prompts this run sent that failed. |
+| `runs[].counts.skipped_resumed` | integer ≥ 0 | Prompts this run skipped. |
+<!-- /fields:manifest -->
+
+### Example manifest
+
+A run of 500 prompts where 3 failed, then a second run that re-sent only those 3. OpenAI refused the training file download and allowed the result file.
+
+<!-- example:manifest -->
+```json
+{
+  "format": "fineport.baseline.v1",
+  "tool": {
+    "name": "fineport-baseline",
+    "version": "0.1.0"
+  },
+  "node_version": "v22.19.0",
+  "platform": "darwin-arm64",
+  "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+  "base_url_host": "api.openai.com",
+  "settings": {
+    "temperature_mode": "zero",
+    "max_completion_tokens": null,
+    "seed": null,
+    "logprobs": false,
+    "concurrency": 4,
+    "max_retries": 6,
+    "timeout_sec": 60,
+    "max_wait_sec": 300,
+    "repeat": 20,
+    "skip_files": false,
+    "system_prompt_file": "system.txt",
+    "system_prompt_sha256": "6c8d7edb0584475829892ecce0de704738a74af4c9daff843e3ef3de5599ea42"
+  },
+  "prompts_file": {
+    "path": "prompts.jsonl",
+    "sha256": "4f2a7c1d9e8b3a6f5c0d2e1b4a7f9c8e3d6b5a2f1e0c9d8b7a6f5e4d3c2b1a09",
+    "lines": 501
+  },
+  "answers_file": {
+    "sha256": "9c1e5b7a3d2f8e6c4b0a1d9f7e5c3b2a8d6f4e1c0b9a7d5e3f2c1b8a6d4e2f07",
+    "records": 500
+  },
+  "counts": {
+    "ok": 500,
+    "failed": 0,
+    "skipped_resumed": 497
+  },
+  "fine_tune": {
+    "job_found": true,
+    "job_id": "ftjob-AbC123dEf456",
+    "pages_scanned": 1,
+    "error": null,
+    "files": [
+      {
+        "id": "file-Tr41n1ngF1l3",
+        "kind": "training",
+        "status": "refused",
+        "saved_as": null,
+        "bytes": null,
+        "reason": "400 Not allowed to download files of purpose: fine-tune"
+      },
+      {
+        "id": "file-R3su1tF1l3",
+        "kind": "result",
+        "status": "saved",
+        "saved_as": "training-files/result-file-R3su1tF1l3-step_metrics.csv",
+        "bytes": 48213,
+        "reason": null
+      }
+    ]
+  },
+  "repeat": {
+    "requested": 20,
+    "sent": 20,
+    "ok": 20,
+    "identical_output": 19,
+    "seed": 2718281828,
+    "stopped_reason": null
+  },
+  "started_at": "2026-11-23T18:04:01.003Z",
+  "finished_at": "2026-11-23T18:31:47.552Z",
+  "runs": [
+    {
+      "started_at": "2026-11-23T18:04:01.003Z",
+      "finished_at": "2026-11-23T18:22:10.918Z",
+      "interrupted": false,
+      "stopped_reason": null,
+      "counts": {
+        "ok": 497,
+        "failed": 3,
+        "skipped_resumed": 0
+      }
+    },
+    {
+      "started_at": "2026-11-23T18:30:02.441Z",
+      "finished_at": "2026-11-23T18:31:47.552Z",
+      "interrupted": false,
+      "stopped_reason": null,
+      "counts": {
+        "ok": 3,
+        "failed": 0,
+        "skipped_resumed": 497
+      }
+    }
+  ]
+}
+```
+
+## Resuming into an existing folder
+
+Running again with the same `--out` resumes: prompts that already have a matching `ok` record are skipped, the rest are sent. Answers in one folder must all come from the same setup, otherwise the baseline mixes two experiments. So before sending anything, fineport-baseline compares the new run with the existing `manifest.json`. If any of these differ, it **stops with exit code 2 and sends nothing**:
+
+| What | Compared field | Notes |
+| -- | -- | -- |
+| Model | `model` | Exact string comparison. |
+| Temperature mode | `settings.temperature_mode` | `--temperature 0` vs `--temperature keep`. |
+| Token limit | `settings.max_completion_tokens` | `null` (no limit set) vs a number counts as different. |
+| System prompt | `settings.system_prompt_sha256` | Compares the file's content, not its path. Adding or removing `--system` counts as different. Moving the file without changing it doesn't. |
+
+The message is one line naming the setting, its old and new value, and the fix. For example:
+
+```
+Can't resume in ./fineport-baseline: --temperature was keep, this run uses 0. Re-run with the same --temperature, or use a new --out folder.
+```
+
+For the system prompt, the message says the file's content changed. It never prints the prompt text.
+
+It also stops with exit code 2 if `manifest.json` exists but can't be read, or its `format` isn't `fineport.baseline.v1`.
+
+Other differences don't stop a resume:
+
+- A changed prompts file (`prompts_file.sha256`) prints a warning. The per-prompt `request_sha256` check re-sends only the prompts that changed.
+- `concurrency`, `max_retries`, `timeout_sec`, `max_wait_sec`, `repeat` and `skip_files` only affect how the run is carried out. The manifest records the latest run's values.
+
+## Compatibility rules
+
+- **Readers must ignore unknown fields**, in every object at every level. The schemas allow additional properties for this reason. See [Validation](#validation).
+- **All v1.0 fields are required.** They're always present in every v1 file.
+- **New fields in v1 must be optional.** A field added after v1.0 is missing from files written by older versions, so readers must handle it being absent. It's left out of the schema's `required` list, and marked "Optional, added in v1.x" in the tables here.
+- **Making a field required means v2.** That includes making an optional v1 field required later.
+- **Renaming or removing a field, changing its type or meaning, or adding a value to an enum is also a breaking change** and requires `fineport.baseline.v2`. Readers must check `format` and refuse values they don't support.
+- `request`, `response`, `reference`, `metadata` and `usage` contain data from the customer or from OpenAI. Their inner fields aren't part of this format, and can change whenever OpenAI changes its API.
+- This document, the schemas and their tests change together. Never change one without the others.
+
+## OpenAI API fields used
+
+Checked on **2026-11-23** against OpenAI's Chat Completions reference (<https://developers.openai.com/api/reference/resources/chat>; `platform.openai.com/docs/api-reference/chat/object` redirects there):
+
+- `choices[].message.content`: string or null. Required.
+- `choices[].finish_reason`: `stop`, `length`, `tool_calls`, `content_filter`, `function_call` (deprecated).
+- `choices[].logprobs`: object `{ content, refusal }` or null. Each token entry has `token`, `logprob`, `bytes`, `top_logprobs`.
+- `usage`: `prompt_tokens`, `completion_tokens`, `total_tokens`, plus `prompt_tokens_details` and `completion_tokens_details`.
+- `system_fingerprint`: optional string, not marked deprecated.
+
+The shared types (`usage`, `logprobs`, `finish_reason`, `system_fingerprint`) were read verbatim from the reference. The non-streaming `message` fields came from a summary of the page and should be re-checked before publishing. The reference didn't document an error response body for this endpoint. `error.type`, `error.code` and `error.message` above assume OpenAI's usual `{ "error": { "message", "type", "param", "code" } }` body; FIN-25's live smoke test confirms it against real responses.

@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sumeet-night-owl/fineport-baseline/schema/manifest.v1.schema.json",
+  "title": "fineport.baseline.v1 manifest",
+  "description": "manifest.json: what ran, with which settings, and checksums of the inputs and outputs. See FORMAT.md. Every field is always present; fields that don't apply are null.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "format",
+    "tool",
+    "node_version",
+    "platform",
+    "model",
+    "base_url_host",
+    "settings",
+    "prompts_file",
+    "answers_file",
+    "counts",
+    "fine_tune",
+    "repeat",
+    "started_at",
+    "finished_at",
+    "runs"
+  ],
+  "properties": {
+    "format": {
+      "const": "fineport.baseline.v1"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "const": "fineport-baseline" },
+        "version": { "description": "fineport-baseline version that wrote this manifest (the latest run).", "type": "string" }
+      }
+    },
+    "node_version": {
+      "description": "process.version, for example v22.19.0.",
+      "type": "string"
+    },
+    "platform": {
+      "description": "os.platform() and os.arch() joined with -, for example darwin-arm64.",
+      "type": "string"
+    },
+    "model": {
+      "description": "The --model id the answers came from.",
+      "type": "string"
+    },
+    "base_url_host": {
+      "description": "Hostname of the API base URL only (no scheme, path, query or credentials). api.openai.com in real runs.",
+      "type": "string"
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "temperature_mode",
+        "max_completion_tokens",
+        "seed",
+        "logprobs",
+        "concurrency",
+        "max_retries",
+        "timeout_sec",
+        "max_wait_sec",
+        "repeat",
+        "skip_files",
+        "system_prompt_file",
+        "system_prompt_sha256"
+      ],
+      "properties": {
+        "temperature_mode": {
+          "description": "zero: temperature forced to 0 (--temperature 0). keep: each line's own temperature is sent (--temperature keep).",
+          "enum": ["zero", "keep"]
+        },
+        "max_completion_tokens": {
+          "description": "Token limit fineport-baseline set on every request, or null if it set none (each line's own limit, if any, is sent unchanged).",
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "seed": { "description": "--seed, or null if not set.", "type": ["integer", "null"] },
+        "logprobs": { "description": "--logprobs.", "type": "boolean" },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "max_retries": { "type": "integer", "minimum": 0 },
+        "timeout_sec": { "type": "integer", "minimum": 1 },
+        "max_wait_sec": { "description": "--max-wait: longest server-requested retry wait honoured.", "type": "integer", "minimum": 0 },
+        "repeat": { "description": "--repeat: how many ok prompts to re-ask. 0 means off.", "type": "integer", "minimum": 0 },
+        "skip_files": { "description": "--skip-files: job lookup and downloads skipped.", "type": "boolean" },
+        "system_prompt_file": { "description": "--system path as given, or null. For information only; resume compares system_prompt_sha256.", "type": ["string", "null"] },
+        "system_prompt_sha256": { "description": "SHA-256 of the --system file's bytes, or null if no --system was given.", "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "prompts_file": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["path", "sha256", "lines"],
+      "properties": {
+        "path": { "description": "--prompts path as given (not made absolute).", "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "lines": { "description": "Number of lines in the file, blank lines included.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "answers_file": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["sha256", "records"],
+      "properties": {
+        "sha256": { "description": "SHA-256 of answers.jsonl after compaction.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "records": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "counts": {
+      "description": "ok and failed describe the final answers.jsonl. skipped_resumed is from the latest run.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ok", "failed", "skipped_resumed"],
+      "properties": {
+        "ok": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "skipped_resumed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "fine_tune": {
+      "description": "Fine-tuning job lookup and file downloads. null when --skip-files was used.",
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "required": ["job_found", "job_id", "pages_scanned", "error", "files"],
+      "properties": {
+        "job_found": { "type": "boolean" },
+        "job_id": { "type": ["string", "null"] },
+        "pages_scanned": { "type": "integer", "minimum": 0 },
+        "error": {
+          "description": "Why the lookup failed (for example a 403), or null.",
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "required": ["source", "type", "status", "code", "message"],
+          "properties": {
+            "source": { "enum": ["openai", "fineport"] },
+            "type": { "type": ["string", "null"] },
+            "status": { "type": ["integer", "null"] },
+            "code": { "type": ["string", "null"] },
+            "message": { "type": "string" }
+          }
+        },
+        "files": {
+          "description": "Every file download attempted. Empty if the job wasn't found.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["id", "kind", "status", "saved_as", "bytes", "reason"],
+            "properties": {
+              "id": { "description": "OpenAI file id.", "type": "string" },
+              "kind": { "enum": ["training", "validation", "result"] },
+              "status": { "enum": ["saved", "refused", "failed"] },
+              "saved_as": { "description": "Path relative to the output folder, or null if not saved.", "type": ["string", "null"] },
+              "bytes": { "type": ["integer", "null"], "minimum": 0 },
+              "reason": { "description": "Why it wasn't saved, or null.", "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "repeat": {
+      "description": "Repeat-sample summary (repeats.jsonl). null when settings.repeat is 0 or no prompt was ok.",
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "required": ["requested", "sent", "ok", "identical_output", "seed", "stopped_reason"],
+      "properties": {
+        "requested": { "description": "min(settings.repeat, ok prompts).", "type": "integer", "minimum": 0 },
+        "sent": { "type": "integer", "minimum": 0 },
+        "ok": { "type": "integer", "minimum": 0 },
+        "identical_output": { "description": "Repeats whose output_text exactly matched the original answer.", "type": "integer", "minimum": 0 },
+        "seed": { "description": "Seed of the shuffle that picked the sample. Reused on resume.", "type": "integer" },
+        "stopped_reason": { "description": "Why the repeat sample stopped early (for example insufficient_quota), or null.", "type": ["string", "null"] }
+      }
+    },
+    "started_at": {
+      "description": "Start of the first run (ISO-8601 UTC).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "description": "End of the latest run (ISO-8601 UTC).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "runs": {
+      "description": "One entry per invocation, oldest first. Resumed runs append.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["started_at", "finished_at", "interrupted", "stopped_reason", "counts"],
+        "properties": {
+          "started_at": { "type": "string", "format": "date-time" },
+          "finished_at": { "type": "string", "format": "date-time" },
+          "interrupted": { "description": "true if stopped by Ctrl-C (SIGINT).", "type": "boolean" },
+          "stopped_reason": { "description": "Why a fatal error stopped the run (for example insufficient_quota), or null.", "type": ["string", "null"] },
+          "counts": {
+            "description": "What this invocation did.",
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["ok", "failed", "skipped_resumed"],
+            "properties": {
+              "ok": { "type": "integer", "minimum": 0 },
+              "failed": { "type": "integer", "minimum": 0 },
+              "skipped_resumed": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

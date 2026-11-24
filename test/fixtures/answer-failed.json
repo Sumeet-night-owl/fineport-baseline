@@ -1,0 +1,42 @@
+{
+  "format": "fineport.baseline.v1",
+  "id": "h-2e6f3ff2dcc9",
+  "request_sha256": "2e6f3ff2dcc95805186b20dd39791a7ee9b1ad741eca0ab387817243d46ac6da",
+  "line": 15,
+  "status": "failed",
+  "request": {
+    "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Where is my parcel?"
+      }
+    ],
+    "temperature": 0
+  },
+  "response": {
+    "error": {
+      "message": "Rate limit reached for requests. Please try again in 20s.",
+      "type": "requests",
+      "param": null,
+      "code": "rate_limit_exceeded"
+    }
+  },
+  "output_text": null,
+  "finish_reason": null,
+  "reference": null,
+  "metadata": null,
+  "usage": null,
+  "system_fingerprint": null,
+  "error": {
+    "source": "openai",
+    "type": "requests",
+    "status": 429,
+    "code": "rate_limit_exceeded",
+    "message": "Gave up after 7 attempts: Rate limit reached for requests. Please try again in 20s."
+  },
+  "attempts": 7,
+  "started_at": "2026-11-23T18:04:05.121Z",
+  "finished_at": "2026-11-23T18:06:12.408Z",
+  "latency_ms": 212
+}

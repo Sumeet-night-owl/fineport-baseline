@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sumeet-night-owl/fineport-baseline/schema/repeat.v1.schema.json",
+  "title": "fineport.baseline.v1 repeat record",
+  "description": "One line of repeats.jsonl. Same shape as an answer record (answer.v1.schema.json) plus repeat_of_id and repeat_index. See FORMAT.md.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "format",
+    "id",
+    "request_sha256",
+    "line",
+    "status",
+    "request",
+    "response",
+    "output_text",
+    "finish_reason",
+    "reference",
+    "metadata",
+    "usage",
+    "system_fingerprint",
+    "error",
+    "attempts",
+    "started_at",
+    "finished_at",
+    "latency_ms",
+    "repeat_of_id",
+    "repeat_index"
+  ],
+  "properties": {
+    "format": {
+      "description": "Format marker, on every record.",
+      "const": "fineport.baseline.v1"
+    },
+    "id": {
+      "description": "<repeat_of_id>#r<repeat_index>, for example t-14#r1.",
+      "type": "string"
+    },
+    "request_sha256": {
+      "description": "SHA-256 (lowercase hex) of the canonical request body as read from the prompts file, before fineport-baseline's overrides. See FORMAT.md.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "line": {
+      "description": "1-based line number in the prompts file. Blank lines count.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "description": "ok: the API returned a completion. failed: it didn't (see error).",
+      "enum": [
+        "ok",
+        "failed"
+      ]
+    },
+    "request": {
+      "description": "The exact Chat Completions request body sent. Never contains the API key.",
+      "type": "object",
+      "additionalProperties": true
+    },
+    "response": {
+      "description": "The full response body from the last attempt, or null if none was received.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "output_text": {
+      "description": "response.choices[0].message.content, or null.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "finish_reason": {
+      "description": "response.choices[0].finish_reason, or null.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reference": {
+      "description": "The trailing assistant message removed from the prompt line (training-file format), or null.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "metadata": {
+      "description": "The prompt line's metadata object. Saved here, never sent to the API.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "usage": {
+      "description": "response.usage, or null.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true
+    },
+    "system_fingerprint": {
+      "description": "response.system_fingerprint, or null.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "error": {
+      "description": "Why the prompt failed, or null when status is ok. The API key is redacted from message.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "required": [
+        "source",
+        "type",
+        "status",
+        "code",
+        "message"
+      ],
+      "properties": {
+        "source": {
+          "description": "openai: OpenAI returned this error and type/code are its raw values. fineport: fineport-baseline decided the prompt failed (no response, timeout, or a retry wait longer than --max-wait).",
+          "enum": [
+            "openai",
+            "fineport"
+          ]
+        },
+        "type": {
+          "description": "Raw error type. source openai: OpenAI's error.type exactly as returned (null if the body had none). source fineport: network_error, timeout or retry_wait_too_long.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "HTTP status of the last attempt, or null if no response was received.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "code": {
+          "description": "OpenAI's error.code exactly as returned when source is openai, otherwise null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Human-readable message with the key redacted.",
+          "type": "string"
+        }
+      }
+    },
+    "attempts": {
+      "description": "Number of HTTP attempts made for this prompt.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "started_at": {
+      "description": "When the first attempt started (ISO-8601 UTC).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "description": "When the last attempt finished (ISO-8601 UTC).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "latency_ms": {
+      "description": "Duration of the last attempt in milliseconds, or null if it never got a response.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "repeat_of_id": {
+      "description": "id of the original record in answers.jsonl.",
+      "type": "string"
+    },
+    "repeat_index": {
+      "description": "1 for the first repeat of a prompt, 2 for the second, and so on.",
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
