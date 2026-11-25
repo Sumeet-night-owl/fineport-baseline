@@ -1,0 +1,23 @@
+#!/bin/sh
+# Refuse to push anywhere except the three Fineport repos on GitHub.
+#
+# Install once per clone:  git config core.hooksPath scripts/hooks
+# The same file is in fineport-baseline, fineport-core and fineport-web.
+#
+# Git calls this with the remote's name and URL as $1 and $2, before
+# anything is sent.
+
+remote="$1"
+url="$2"
+
+allowed='^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)Sumeet-night-owl/fineport-(baseline|core|web)(\.git)?/?$'
+
+if printf '%s\n' "$url" | grep -Eq "$allowed"; then
+  exit 0
+fi
+
+# Never print credentials that may be embedded in an https URL.
+shown=$(printf '%s\n' "$url" | sed -E 's#//[^/@]*@#//#')
+echo "pre-push: refusing to push to \"$remote\" ($shown)." >&2
+echo "Only Sumeet-night-owl/fineport-baseline, fineport-core and fineport-web on GitHub are allowed." >&2
+exit 1
