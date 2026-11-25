@@ -229,3 +229,19 @@ test('FORMAT.md request_sha256 test vectors match src/canonical-json.js', () => 
     assert.equal(canonicalSha256(parsed), sha);
   }
 });
+
+test('FORMAT.md resume table lists exactly the six settings that block a resume, each a manifest field', () => {
+  const match = formatMd.match(/<!-- resume-blocking -->([\s\S]*?)<!-- \/resume-blocking -->/);
+  assert.ok(match, 'FORMAT.md is missing the resume-blocking table');
+  const fields = [...match[1].matchAll(/^\|[^|]+\|\s*`([^`]+)`\s*\|/gm)].map((m) => m[1]);
+  assert.deepEqual(fields.sort(), [
+    'model',
+    'settings.logprobs',
+    'settings.max_completion_tokens',
+    'settings.seed',
+    'settings.system_prompt_sha256',
+    'settings.temperature_mode',
+  ]);
+  const manifestFields = fieldPaths(manifestSchema);
+  for (const f of fields) assert.ok(manifestFields.includes(f), `${f} is not a manifest field`);
+});

@@ -246,9 +246,9 @@ Written at the end of every run, including interrupted runs and runs stopped by 
 | `base_url_host` | string | Hostname of the API base URL only: `api.openai.com` in real runs. |
 | `settings` | object | The options this run used. |
 | `settings.temperature_mode` | `"zero"` or `"keep"` | `zero`: `--temperature 0` (temperature forced to 0). `keep`: `--temperature keep` (each line's own value is sent). Resume refuses a change. |
-| `settings.max_completion_tokens` | integer ≥ 1 or null | Token limit fineport-baseline set on every request, or `null` if it set none (each line's own limit, if any, is sent unchanged). Resume refuses a change. |
-| `settings.seed` | integer or null | `--seed`, or `null`. |
-| `settings.logprobs` | boolean | `--logprobs`. |
+| `settings.max_completion_tokens` | integer ≥ 1 or null | Always `null` in this version; reserved for a future flag. Each line's own limit is sent unchanged. Resume refuses a change. |
+| `settings.seed` | integer or null | `--seed`, or `null`. Resume refuses a change. |
+| `settings.logprobs` | boolean | `--logprobs`. Resume refuses a change. |
 | `settings.concurrency` | integer ≥ 1 | `--concurrency`. |
 | `settings.max_retries` | integer ≥ 0 | `--max-retries`. |
 | `settings.timeout_sec` | integer ≥ 1 | `--timeout`, per request. |
@@ -414,17 +414,23 @@ A run of 500 prompts where 3 failed, then a second run that re-sent only those 3
 
 Running again with the same `--out` resumes: prompts that already have a matching `ok` record are skipped, the rest are sent. Answers in one folder must all come from the same setup, otherwise the baseline mixes two experiments. So before sending anything, fineport-baseline compares the new run with the existing `manifest.json`. If any of these differ, it **stops with exit code 2 and sends nothing**:
 
+<!-- resume-blocking -->
 | What | Compared field | Notes |
 | -- | -- | -- |
 | Model | `model` | Exact string comparison. |
 | Temperature mode | `settings.temperature_mode` | `--temperature 0` vs `--temperature keep`. |
 | Token limit | `settings.max_completion_tokens` | `null` (no limit set) vs a number counts as different. |
 | System prompt | `settings.system_prompt_sha256` | Compares the file's content, not its path. Adding or removing `--system` counts as different. Moving the file without changing it doesn't. |
+| Seed | `settings.seed` | `null` (no `--seed`) vs a number counts as different. A different seed can change the answers. |
+| Logprobs | `settings.logprobs` | `--logprobs` on vs off. The manifest stores one value for the whole folder, so mixing would make it wrong about some records. |
+<!-- /resume-blocking -->
 
-The message is one line naming the setting, its old and new value, and the fix. For example:
+The message is one line naming the setting, its old and new value, and the fix. Examples:
 
 ```
 Can't resume in ./fineport-baseline: --temperature was keep, this run uses 0. Re-run with the same --temperature, or use a new --out folder.
+Can't resume in ./fineport-baseline: --logprobs was off, this run turns it on. Re-run with the same --logprobs, or use a new --out folder.
+Can't resume in ./fineport-baseline: --seed was not set, this run uses 42. Re-run with the same --seed, or use a new --out folder.
 ```
 
 For the system prompt, the message says the file's content changed. It never prints the prompt text.
