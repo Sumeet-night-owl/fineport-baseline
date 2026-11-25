@@ -243,6 +243,7 @@ test('--help lists every flag and environment variable', () => {
   for (const f of flags) assert.ok(HELP.includes(f), `help is missing ${f}`);
   assert.ok(!HELP.includes('FINEPORT_TEST_BASE_URL'), 'test-only variable stays undocumented');
   assert.ok(!/max-tokens/.test(HELP), 'no token-limit flag in v1');
+  assert.match(HELP, /A BOM and one\s+final newline are removed; nothing else is changed\./);
 });
 
 test('every option parseConfig accepts is in --help, and nothing extra', () => {
@@ -286,6 +287,7 @@ test('bin: valid options print warnings to stderr and do not claim success yet',
   assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /^Warning: OPENAI_BASE_URL is set but ignored/);
+  assert.match(r.stderr, /Read 1 prompt\.\n/);
   assert.match(r.stderr, /recording isn't built yet/);
   assert.ok(!r.stderr.includes(KEY));
 });

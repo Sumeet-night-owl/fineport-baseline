@@ -87,8 +87,8 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 
 `request` is the body as sent, which is the prompt line after these changes:
 
-1. `metadata` and a trailing `assistant` message are removed (saved as `metadata` and `reference`).
-2. A simple `{ "prompt": "..." }` line becomes `messages`: the `--system` prompt (if given) followed by a `user` message.
+1. `id`, `metadata` and a trailing `assistant` message are removed. `metadata` and the assistant message are saved as `metadata` and `reference`.
+2. A simple `{ "prompt": "..." }` line becomes `messages`: the `--system` prompt (if given) followed by a `user` message. The `--system` file's text is sent with a UTF-8 BOM and one final newline removed (editors add one automatically, and an app's system prompt string usually doesn't end with one); nothing else is changed. If your production system prompt really does end with a newline, put it in `{ "messages": [...] }` lines instead, which are sent exactly as written.
 3. fineport-baseline's overrides are applied: `model` is set to `--model`; `temperature` is set to `0` unless `--temperature keep`; `max_completion_tokens` is set when fineport-baseline applies a token limit (`settings.max_completion_tokens` in the manifest); `seed` is added if `--seed` is set; `logprobs: true` and `top_logprobs: 5` are added with `--logprobs`.
 
 With `--logprobs`, token log probabilities are in `response.choices[0].logprobs` (`content` and `refusal`, each an array of `{ token, logprob, bytes, top_logprobs }`). They aren't copied to a separate field.
@@ -256,7 +256,7 @@ Written at the end of every run, including interrupted runs and runs stopped by 
 | `settings.repeat` | integer ≥ 0 | `--repeat`. `0` means the repeat sample is off. |
 | `settings.skip_files` | boolean | `--skip-files`: job lookup and downloads skipped. |
 | `settings.system_prompt_file` | string or null | `--system` path as given, or `null`. For information only. |
-| `settings.system_prompt_sha256` | string or null | SHA-256 of the `--system` file's bytes, or `null` if no `--system` was given. Resume refuses a change. |
+| `settings.system_prompt_sha256` | string or null | SHA-256 of the `--system` file's raw bytes (before the BOM and final newline are removed), or `null` if no `--system` was given. Resume refuses a change. |
 | `prompts_file` | object | |
 | `prompts_file.path` | string | `--prompts` path as given. Not made absolute, so home-directory names don't leak. |
 | `prompts_file.sha256` | string | SHA-256 of the prompts file. |
