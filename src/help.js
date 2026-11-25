@@ -11,7 +11,8 @@ Required:
 
 Options:
   --out <dir>             output folder (default ./fineport-baseline, created if missing)
-  --system <file>         system prompt for {"prompt": ...} lines
+  --system <file>         system prompt for {"prompt": ...} lines. A BOM and one
+                          final newline are removed; nothing else is changed.
   --temperature <0|keep>  0 (default), or keep each line's own temperature
   --seed <int>            add this seed to every request
   --logprobs              also record token log probabilities (top 5)
