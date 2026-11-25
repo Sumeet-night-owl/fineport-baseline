@@ -68,7 +68,7 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 | `system_fingerprint` | string or null | `response.system_fingerprint`: the backend configuration the model ran with. |
 | `error` | object or null | Why the prompt failed. `null` when `status` is `ok`. |
 | `error.source` | `"openai"` or `"fineport"` | `openai`: OpenAI returned this error, and `type` and `code` are its raw values. `fineport`: fineport-baseline decided the prompt failed (no response, timeout, or OpenAI asked for a retry wait longer than `--max-wait`). |
-| `error.type` | string or null | The raw error type, never rewritten. `source: "openai"`: OpenAI's `error.type` exactly as returned (`null` if the body had none, for example an HTML error page). `source: "fineport"`: `network_error`, `timeout` or `retry_wait_too_long`. |
+| `error.type` | string or null | The raw error type, never rewritten. `source: "openai"`: OpenAI's `error.type` exactly as returned (`null` if the body had none, for example an HTML error page). `source: "fineport"`: currently `network_error`, `timeout` or `retry_wait_too_long`. This list may grow within v1; readers must treat an unknown `fineport` type as a generic failure (see [Compatibility rules](#compatibility-rules)). |
 | `error.status` | integer or null | HTTP status of the last attempt. `null` if no response arrived. |
 | `error.code` | string or null | `source: "openai"`: OpenAI's `error.code` exactly as returned, or `null`. `source: "fineport"`: `null`. |
 | `error.message` | string | Human-readable message. Anything that looks like an API key is replaced with `sk-***`. |
@@ -443,6 +443,7 @@ Other differences don't stop a resume:
 - **New fields in v1 must be optional.** A field added after v1.0 is missing from files written by older versions, so readers must handle it being absent. It's left out of the schema's `required` list, and marked "Optional, added in v1.x" in the tables here.
 - **Making a field required means v2.** That includes making an optional v1 field required later.
 - **Renaming or removing a field, changing its type or meaning, or adding a value to an enum is also a breaking change** and requires `fineport.baseline.v2`. Readers must check `format` and refuse values they don't support.
+- **Exception: new `source: "fineport"` error types can be added within v1.** `error.type` is a plain string, not an enum, so the list of fineport types (`network_error`, `timeout`, `retry_wait_too_long`) may grow without a format change. Readers must treat an unknown fineport type as a generic failure. The same applies to `fine_tune.error.type`, which has the same shape.
 - `request`, `response`, `reference`, `metadata` and `usage` contain data from the customer or from OpenAI. Their inner fields aren't part of this format, and can change whenever OpenAI changes its API.
 - This document, the schemas and their tests change together. Never change one without the others.
 
