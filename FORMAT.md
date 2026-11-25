@@ -89,7 +89,15 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 
 1. `id`, `metadata` and a trailing `assistant` message are removed. `metadata` and the assistant message are saved as `metadata` and `reference`.
 2. A simple `{ "prompt": "..." }` line becomes `messages`: the `--system` prompt (if given) followed by a `user` message. The `--system` file's text is sent with a UTF-8 BOM and one final newline removed (editors add one automatically, and an app's system prompt string usually doesn't end with one); nothing else is changed. If your production system prompt really does end with a newline, put it in `{ "messages": [...] }` lines instead, which are sent exactly as written.
-3. fineport-baseline's overrides are applied: `model` is set to `--model`; `temperature` is set to `0` unless `--temperature keep`; `max_completion_tokens` is set when fineport-baseline applies a token limit (`settings.max_completion_tokens` in the manifest); `seed` is added if `--seed` is set; `logprobs: true` and `top_logprobs: 5` are added with `--logprobs`.
+3. fineport-baseline's overrides are applied. Everything else in the line is sent unchanged.
+   - `model` is set to `--model`, replacing any `model` in the line.
+   - With `--temperature 0` (the default), `temperature` is set to `0` and `top_p` is removed. With `--temperature keep`, both are left as they are.
+   - No token limit is added. The line's own `max_tokens` / `max_completion_tokens`, if any, are sent unchanged (`settings.max_completion_tokens` is always `null` in this version).
+   - With `--seed`, `seed` is set to its value. Without it, the line's own `seed`, if any, is sent unchanged.
+   - With `--logprobs`, `logprobs: true` and `top_logprobs: 5` are set. Without it, the line's own values, if any, are sent unchanged.
+   - `stream` is always set to `false` and `stream_options` is removed. Streaming doesn't change the answer, and each answer is saved as one response.
+
+A line whose `n` is anything other than `1` (or `null`, or left out) is rejected when the prompts file is read, before anything is sent: only one answer per prompt is recorded. `n` itself is sent unchanged.
 
 With `--logprobs`, token log probabilities are in `response.choices[0].logprobs` (`content` and `refusal`, each an array of `{ token, logprob, bytes, top_logprobs }`). They aren't copied to a separate field.
 
@@ -168,7 +176,8 @@ SHA-256: `cfe56a9bbbc8b01ceff5ecc61cb74e736bac7e267b54614efd9cf71ca45802fb`
       { "role": "system", "content": "You are Acme support. Classify the ticket." },
       { "role": "user", "content": "My order arrived broken. Can I get a refund?" }
     ],
-    "temperature": 0
+    "temperature": 0,
+    "stream": false
   },
   "response": {
     "id": "chatcmpl-AbC123",
@@ -464,3 +473,13 @@ Checked on **2026-11-23** against OpenAI's Chat Completions reference (<https://
 - `system_fingerprint`: optional string, not marked deprecated.
 
 The shared types (`usage`, `logprobs`, `finish_reason`, `system_fingerprint`) were read verbatim from the reference. The non-streaming `message` fields came from a summary of the page and should be re-checked before publishing. The reference didn't document an error response body for this endpoint. `error.type`, `error.code` and `error.message` above assume OpenAI's usual `{ "error": { "message", "type", "param", "code" } }` body; FIN-25's live smoke test confirms it against real responses.
+
+Request parameters, checked on **2026-11-25** against the same reference (the create method page) and OpenAI's supervised fine-tuning guide and model pages for gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini:
+
+- `max_tokens` is "deprecated in favor of `max_completion_tokens`, and is not compatible with" o-series models. No other model restriction is stated. Both are passed through unchanged.
+- `seed`: "This feature is in Beta"; determinism is best effort and "not guaranteed". Not marked deprecated.
+- `logprobs` (boolean) and `top_logprobs` (0–20, requires `logprobs: true`; read from a summary of the page, not verbatim).
+- `n`: integer or null, default 1. "Newer models reject an explicit `n`, even `n=1`", which is why `n` is passed through rather than added.
+- `stream_options`: "Only set this when you set `stream: true`", which is why it's removed along with forcing `stream: false`.
+- The page notes that "parameter support can differ depending on the model used".
+- **Unconfirmed:** none of these pages says whether *fine-tuned* gpt-4o / gpt-4o-mini / gpt-4.1 / gpt-4.1-mini models support `logprobs`, `top_logprobs` and `seed`, or accept `max_tokens`, `max_completion_tokens` or both. FIN-25's live smoke test checks them on a base model; the first real run with a fine-tuned model is the final check.

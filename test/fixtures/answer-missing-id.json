@@ -15,7 +15,8 @@
         "content": "My order arrived broken. Can I get a refund?"
       }
     ],
-    "temperature": 0
+    "temperature": 0,
+    "stream": false
   },
   "response": {
     "id": "chatcmpl-AbC123",

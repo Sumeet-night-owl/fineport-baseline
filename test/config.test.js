@@ -291,3 +291,16 @@ test('bin: valid options print warnings to stderr and do not claim success yet',
   assert.match(r.stderr, /recording isn't built yet/);
   assert.ok(!r.stderr.includes(KEY));
 });
+
+test('bin: request warnings (stream, a different model) are printed once each, without prompt text', () => {
+  const path = join(dir, 'stream.jsonl');
+  writeFileSync(path, [
+    { id: 'a', model: 'ft:gpt-4o-mini:acme::old', stream: true, messages: [{ role: 'user', content: 'SECRET-ONE' }] },
+    { id: 'b', model: 'ft:gpt-4o-mini:acme::old', stream: true, messages: [{ role: 'user', content: 'SECRET-TWO' }] },
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  const r = run(['--model', MODEL, '--prompts', path], { OPENAI_API_KEY: KEY });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, new RegExp(`Warning: 2 prompts set "model" to something else \\(ft:gpt-4o-mini:acme::old\\); --model ${MODEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is used for all of them\\.`));
+  assert.equal(r.stderr.match(/"stream": true/g).length, 1);
+  assert.ok(!r.stderr.includes('SECRET'));
+});
