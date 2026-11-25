@@ -2,7 +2,10 @@
   "permissions": {
     "blockReadsOutsideWorkingDirectories": true,
     "blockWritesOutsideWorkingDirectories": true,
-    "additionalDirectories": ["../fineport-core", "../fineport-web"],
+    "additionalDirectories": [
+      "../fineport-core",
+      "../fineport-web"
+    ],
     "deny": [
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
@@ -22,7 +25,11 @@
       "Bash(gh repo edit *)",
       "Bash(git push --force*)",
       "Bash(git push -f *)",
-      "Bash(git push --no-verify*)"
+      "Bash(git push --no-verify*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * --no-verify*)",
+      "Bash(git push *--force-with-lease*)"
     ]
   }
 }
