@@ -12,7 +12,8 @@
         "content": "Where is my parcel?"
       }
     ],
-    "temperature": 0
+    "temperature": 0,
+    "stream": false
   },
   "response": {
     "error": {

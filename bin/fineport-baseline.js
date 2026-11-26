@@ -3,6 +3,7 @@ import { VERSION } from '../src/version.js';
 import { HELP } from '../src/help.js';
 import { parseConfig } from '../src/config.js';
 import { loadPrompts, readSystemPrompt, PromptsFileError } from '../src/prompts.js';
+import { buildRequests } from '../src/request.js';
 
 // All human output goes to stderr; stdout is only for --help and --version.
 const warn = (w) => process.stderr.write(`Warning: ${w}\n`);
@@ -36,6 +37,9 @@ async function main() {
   loaded.warnings.forEach(warn);
   const n = loaded.prompts.length;
   process.stderr.write(`Read ${n} prompt${n === 1 ? '' : 's'}.\n`);
+
+  const { warnings: requestWarnings } = buildRequests(loaded.prompts, config);
+  requestWarnings.forEach(warn);
 
   // Sending arrives in later tickets (FIN-10 onwards). Until then, don't
   // pretend a run succeeded.

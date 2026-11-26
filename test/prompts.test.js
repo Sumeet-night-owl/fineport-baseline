@@ -254,6 +254,32 @@ test('null id and null metadata are treated as missing', async () => {
   assert.equal(prompts[0].metadata, null);
 });
 
+// ---------- n ----------
+
+test('"n" other than 1 is a line error on both line shapes, before anything is sent', async () => {
+  for (const value of [2, 0, '2', 1.5, true, [1]]) {
+    for (const line of [{ prompt: 'q', n: value }, { messages: [{ role: 'user', content: 'q' }], n: value }]) {
+      const errors = await errorsOf(jsonl(line), { systemPrompt: 's' });
+      assert.equal(errors.length, 1, JSON.stringify(line));
+      assert.match(errors[0], /^prompts-\d+\.jsonl line 1: "n" must be 1 or left out: only one answer per prompt is recorded\.$/, JSON.stringify(line));
+    }
+  }
+});
+
+test('"n": 1, "n": null and no "n" are accepted, and n is kept in the body as given', async () => {
+  const { prompts } = await load(jsonl({ id: 'a', prompt: 'q', n: 1 }, { id: 'b', prompt: 'q', n: null }, { id: 'c', prompt: 'q' }), { systemPrompt: 's' });
+  assert.equal(prompts[0].body.n, 1);
+  assert.equal(prompts[1].body.n, null);
+  assert.ok(!('n' in prompts[2].body));
+});
+
+test('the n error is collected with other problems, with the line number only', async () => {
+  const errors = await errorsOf(jsonl({ id: 'a', prompt: 'q' }, { id: 'b', prompt: 'q', n: 3 }, '{bad'), { systemPrompt: 's' });
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /line 2: "n" must be 1 or left out/);
+  assert.ok(!/column/.test(errors[0]));
+});
+
 // ---------- warnings ----------
 
 test('the developer role is sent unchanged, with a warning', async () => {

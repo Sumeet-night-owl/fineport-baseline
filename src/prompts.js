@@ -76,6 +76,12 @@ function toPrompt(value, systemPrompt) {
     throw new LineError('needs "messages" (a Chat Completions body) or "prompt" (text).');
   }
 
+  // One answer per prompt is recorded. null means "unset" in request logs and
+  // the API treats it as the default (1), so it's accepted and sent unchanged.
+  if (body.n !== undefined && body.n !== null && body.n !== 1) {
+    throw new LineError('"n" must be 1 or left out: only one answer per prompt is recorded.');
+  }
+
   let reference = null;
   if (body.messages.at(-1).role === 'assistant') {
     reference = body.messages.pop();
