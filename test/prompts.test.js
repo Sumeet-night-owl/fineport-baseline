@@ -180,7 +180,7 @@ test('prompts keep file order; line numbers are 1-based and count blank lines', 
 test('CRLF line endings and a UTF-8 BOM give the same result as plain LF', async () => {
   const lines = [{ id: 'a', prompt: 'x' }, { id: 'b', messages: [{ role: 'user', content: 'y' }] }];
   const lf = await load(jsonl(...lines), { systemPrompt: 's' });
-  const crlfBom = await load(`﻿${jsonl(...lines).replace(/\n/g, '\r\n')}`, { systemPrompt: 's' });
+  const crlfBom = await load(`\uFEFF${jsonl(...lines).replace(/\n/g, '\r\n')}`, { systemPrompt: 's' });
   assert.deepEqual(crlfBom, lf);
 });
 
@@ -304,7 +304,7 @@ test('readSystemPrompt removes a BOM and one trailing newline, nothing else', as
   const cases = [
     ['Be terse.\n', 'Be terse.'],
     ['Be terse.\r\n', 'Be terse.'],
-    ['﻿Be terse.', 'Be terse.'],
+    ['\uFEFFBe terse.', 'Be terse.'],
     ['Be terse.\n\n', 'Be terse.\n'],
     ['  Be terse.  ', '  Be terse.  '],
     ['line 1\nline 2\n', 'line 1\nline 2'],

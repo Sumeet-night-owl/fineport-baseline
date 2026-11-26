@@ -23,7 +23,7 @@ test('numbers use ECMAScript formatting', () => {
 });
 
 test('strings escape only quote, backslash and control characters; non-ASCII stays raw', () => {
-  assert.equal(canonicalJson('é ☕ 😀 "q" \\ \n \u0001 \u007f  '), '"é ☕ 😀 \\"q\\" \\\\ \\n \\u0001 \u007f  "');
+  assert.equal(canonicalJson('é ☕ 😀 "q" \\ \n \u0001 \u007f \u2028'), '"é ☕ 😀 \\"q\\" \\\\ \\n \\u0001 \u007f \u2028"');
 });
 
 test('no whitespace anywhere', () => {
