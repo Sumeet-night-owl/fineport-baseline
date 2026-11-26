@@ -244,7 +244,7 @@ export async function createMock(options = {}) {
     try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
     const url = new URL(req.url, 'http://mock');
     const { authorization, ...headers } = req.headers;
-    requests.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers, hasAuth: authorization !== undefined, body });
+    requests.push({ at: Date.now(), method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers, hasAuth: authorization !== undefined, body });
     if (raw && body === null) return send(res, 400, err('We could not parse the JSON body of your request.', 'invalid_request_error'));
     route(req, res, url, body).catch((e) => send(res, 500, err(`mock crashed: ${e.message}`, 'server_error')));
   });

@@ -6,7 +6,7 @@
 // message, and every error response body, has it redacted before it leaves.
 // The client never logs request bodies either; logging is the runner's job.
 import { VERSION } from './version.js';
-import { FatalApiError, redact } from './errors.js';
+import { FatalApiError, AbortedError, redact } from './errors.js';
 import { printable } from './printable.js';
 
 /** error.code values that mean the account is out of credit or over a spend limit (BASE-0004). */
@@ -27,7 +27,37 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const MAX_BACKOFF_MS = 60_000;
 const MAX_SHOWN_MESSAGE = 300;
 
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** setTimeout that ends early (rejecting with AbortedError) when `signal` aborts. */
+function defaultSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    function onAbort() { clearTimeout(timer); reject(new AbortedError()); }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Wait `ms`, giving up with AbortedError as soon as `signal` aborts. Works for
+ * an injected sleep that ignores the signal, too.
+ */
+function waitFor(sleep, ms, signal) {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) return Promise.reject(new AbortedError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new AbortedError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(ms, signal).then(
+      () => { signal.removeEventListener('abort', onAbort); resolve(); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
+}
+
+/**
+ * Rate limits are per endpoint, so a pause on chat doesn't hold up file
+ * downloads: "/chat/completions" -> "chat", "/files/x/content" -> "files".
+ */
+const endpointGroup = (path) => path.split(/[/?]/)[1] ?? '';
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -78,12 +108,17 @@ export function serverWaitMs(headers, now = Date.now()) {
  * @param {number} options.maxWaitMs longest server-requested wait honoured (--max-wait)
  * @param {(ms: number) => Promise<void>} [options.sleep] injected in tests
  * @param {() => number} [options.random] injected in tests
+ * @param {() => number} [options.now] clock in ms, injected in tests
  */
-export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetries, maxWaitMs, sleep = defaultSleep, random = Math.random }) {
+export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetries, maxWaitMs, sleep = defaultSleep, random = Math.random, now = Date.now }) {
   const refused = refusedHost(baseUrl);
   if (refused !== null) throw new FatalApiError(`Refusing to send your OpenAI key to ${printable(refused, 200)}.`);
   if (typeof apiKey !== 'string' || apiKey === '') throw new FatalApiError('No OpenAI API key was given.');
   const root = baseUrl.replace(/\/+$/, '');
+  // Shared across every request from this client (all workers): when OpenAI
+  // asks one request to wait, no request to that endpoint group is sent
+  // before the wait ends. Group -> timestamp in ms.
+  const pausedUntil = new Map();
   const clean = (text) => redact(text, [apiKey]);
   /** Text from OpenAI made safe for a terminal message. */
   const shown = (text) => printable(clean(text), MAX_SHOWN_MESSAGE);
@@ -196,10 +231,13 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
    *   attempts: number, latencyMs: number | null, error: object | null }>}
    * @throws {FatalApiError}
    */
-  async function request(method, path, { body, stream = false, fatalStatuses = [], model } = {}) {
+  async function request(method, path, { body, stream = false, fatalStatuses = [], model, signal, onRetry } = {}) {
     const url = `${root}${path}`;
+    const group = endpointGroup(path);
     for (let n = 0; ; n++) {
       const attempts = n + 1;
+      const pause = (pausedUntil.get(group) ?? 0) - now();
+      if (pause > 0) await waitFor(sleep, pause + random() * 1000, signal);
       const r = await attempt(method, url, body, stream);
       const failed = (error, extra = {}) => ({ ok: false, status: error.status, body: null, attempts, latencyMs: null, error, ...extra });
 
@@ -220,7 +258,13 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
         checkFatal(error, { fatalStatuses, model });
         const responseBody = isObject(r.json) ? r.json : null;
         if (!RETRY.has(r.res.status)) return failed(error, { body: responseBody, latencyMs: r.latencyMs });
-        wait = serverWaitMs(r.res.headers);
+        wait = serverWaitMs(r.res.headers, now());
+        // A server wait pauses every request to this endpoint group, even when
+        // this request has no retries left. A wait over --max-wait doesn't:
+        // that prompt fails instead, and nothing waits that long.
+        if (wait !== null && wait > 0 && wait <= maxWaitMs) {
+          pausedUntil.set(group, Math.max(pausedUntil.get(group) ?? 0, now() + wait));
+        }
         if (n >= maxRetries) return failed(error, { body: responseBody, latencyMs: r.latencyMs });
         if (wait !== null && wait > maxWaitMs) {
           const secs = Math.ceil(wait / 1000);
@@ -229,23 +273,32 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
       }
       if (n >= maxRetries) return failed(error);
 
-      // Never earlier than the server asked; a few hundred ms of jitter keeps
+      // Never earlier than the server asked; up to 1s of jitter keeps
       // parallel requests from retrying at the same instant.
       const jitter = random() * 1000;
-      await sleep(wait !== null && wait > 0 ? wait + jitter : Math.min(MAX_BACKOFF_MS, 1000 * 2 ** n) + jitter);
+      const serverAsked = wait !== null && wait > 0;
+      const delay = serverAsked ? wait + jitter : Math.min(MAX_BACKOFF_MS, 1000 * 2 ** n) + jitter;
+      onRetry?.({ attempt: attempts, waitMs: Math.round(delay), status: error.status, type: error.type });
+      await waitFor(sleep, delay, signal);
     }
   }
 
   return {
-    /** POST /chat/completions. 403 and a missing model stop the run. */
-    chat: (body) => request('POST', '/chat/completions', { body, fatalStatuses: [403], model: body?.model }),
+    /**
+     * POST /chat/completions. 403 and a missing model stop the run.
+     * Every method takes { signal, onRetry }: `signal` aborting makes a
+     * request that is waiting (to retry, or for a shared pause) give up with
+     * AbortedError; a request already sent is never cut off. `onRetry` is
+     * called before each retry wait with { attempt, waitMs, status, type }.
+     */
+    chat: (body, { signal, onRetry } = {}) => request('POST', '/chat/completions', { body, fatalStatuses: [403], model: body?.model, signal, onRetry }),
     /** GET a JSON resource. 403 is a normal failure unless listed in fatalStatuses. */
-    getJson: (path, { fatalStatuses = [] } = {}) => request('GET', path, { fatalStatuses }),
+    getJson: (path, { fatalStatuses = [], signal, onRetry } = {}) => request('GET', path, { fatalStatuses, signal, onRetry }),
     /**
      * GET a download as a stream. Retried like getJson until the headers
      * arrive; once the body has started there are no retries, and a stall
      * longer than the timeout makes reading the stream fail.
      */
-    getStream: (path, { fatalStatuses = [] } = {}) => request('GET', path, { stream: true, fatalStatuses }),
+    getStream: (path, { fatalStatuses = [], signal, onRetry } = {}) => request('GET', path, { stream: true, fatalStatuses, signal, onRetry }),
   };
 }

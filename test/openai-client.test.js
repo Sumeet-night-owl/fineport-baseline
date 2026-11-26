@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient, serverWaitMs, BILLING_CODES, RETRY_STATUSES } from '../src/openai-client.js';
-import { FatalApiError, redact } from '../src/errors.js';
+import { FatalApiError, AbortedError, redact } from '../src/errors.js';
 import { VERSION } from '../src/version.js';
 import { createMock, MOCK_MODEL } from './mock-openai.js';
 
@@ -15,9 +15,11 @@ async function setup(t, mockOptions = {}, clientOptions = {}) {
   const mock = await createMock(mockOptions);
   t.after(() => mock.close());
   const sleeps = [];
+  // A fake clock that sleep moves forward, so waits take no real time.
+  let clock = Date.now();
   const client = createClient({
     baseUrl: mock.baseUrl, apiKey: KEY, timeoutMs: 2000, maxRetries: 6, maxWaitMs: 300_000,
-    sleep: async (ms) => { sleeps.push(ms); }, random: () => 0, ...clientOptions,
+    sleep: async (ms) => { sleeps.push(ms); clock += ms; }, random: () => 0, now: () => clock, ...clientOptions,
   });
   return { mock, client, sleeps };
 }
@@ -484,4 +486,85 @@ test('redact: the exact key, and anything shaped like an OpenAI key', () => {
   assert.equal(redact('sk-short'), 'sk-short', 'fewer than 8 characters after sk- is left alone');
   assert.equal(redact('key=weird-non-sk-key!', ['weird-non-sk-key']), 'key=sk-***!');
   assert.equal(redact('nothing here', ['']), 'nothing here', 'an empty secret is ignored');
+});
+
+// ---------- onRetry, abort and the shared pause (FIN-12) ----------
+
+test('onRetry is called before each retry wait with attempt, wait, status and type', async (t) => {
+  const script = [
+    { status: 503, json: oaErr('busy', 'server_error') },
+    { status: 429, json: oaErr('slow', 'requests', 'rate_limit_exceeded'), headers: { 'retry-after': '3' } },
+  ];
+  const { client } = await setup(t, { script });
+  const calls = [];
+  assert.equal((await client.chat(BODY, { onRetry: (info) => calls.push(info) })).ok, true);
+  assert.deepEqual(calls, [
+    { attempt: 1, waitMs: 1000, status: 503, type: 'server_error' },
+    { attempt: 2, waitMs: 3000, status: 429, type: 'requests' },
+  ]);
+});
+
+test('onRetry reports network errors and timeouts too', async (t) => {
+  const { client } = await setup(t, { script: [{ drop: true }] });
+  const calls = [];
+  await client.chat(BODY, { onRetry: (info) => calls.push(info) });
+  assert.deepEqual(calls, [{ attempt: 1, waitMs: 1000, status: null, type: 'network_error' }]);
+});
+
+test('an aborted signal makes a request waiting to retry give up with AbortedError (real sleep)', async (t) => {
+  const mock = await createMock({ serverErrorTimes: 5 });
+  t.after(() => mock.close());
+  const client = createClient({ baseUrl: mock.baseUrl, apiKey: KEY, timeoutMs: 2000, maxRetries: 6, maxWaitMs: 300_000, random: () => 0 });
+  const controller = new AbortController();
+  const run = client.chat(BODY, { signal: controller.signal, onRetry: () => setTimeout(() => controller.abort(), 20) });
+  const started = Date.now();
+  await assert.rejects(run, AbortedError);
+  assert.ok(Date.now() - started < 500, 'did not wait out the 1s backoff');
+  assert.equal(chatCalls(mock), 1);
+});
+
+test('an abort never cuts off a request already sent', async (t) => {
+  const { client } = await setup(t, { script: [{ status: 200, delayMs: 150, json: { id: 'x', object: 'chat.completion', choices: [] } }] });
+  const controller = new AbortController();
+  const run = client.chat(BODY, { signal: controller.signal });
+  setTimeout(() => controller.abort(), 30);
+  const r = await run;
+  assert.equal(r.ok, true);
+  assert.equal(r.body.id, 'x');
+});
+
+test('a server wait pauses later requests to the same endpoint group only', async (t) => {
+  const script = [{ status: 429, json: oaErr('slow', 'requests'), headers: { 'retry-after': '20' } }];
+  const { client, sleeps } = await setup(t, { script }, { maxRetries: 0 });
+  assert.equal((await client.chat(BODY)).ok, false, 'no retries left, so it fails, but the pause is recorded');
+  assert.deepEqual(sleeps, []);
+  assert.equal((await client.getJson('/files')).ok, true);
+  assert.deepEqual(sleeps, [], 'files are not paused by a chat rate limit');
+  assert.equal((await client.chat(BODY)).ok, true);
+  assert.deepEqual(sleeps, [20_000], 'the next chat request waits for the pause');
+});
+
+test('backoff after a 5xx (no server wait) does not pause other requests', async (t) => {
+  const { client, sleeps } = await setup(t, { serverErrorTimes: 1 }, { maxRetries: 0 });
+  await client.chat(BODY);
+  await client.chat(BODY);
+  assert.deepEqual(sleeps, []);
+});
+
+test('a wait longer than --max-wait does not pause other requests', async (t) => {
+  const script = [{ status: 429, json: oaErr('slow', 'requests'), headers: { 'retry-after': '600' } }];
+  const { client, sleeps } = await setup(t, { script });
+  assert.equal((await client.chat(BODY)).error.type, 'retry_wait_too_long');
+  assert.equal((await client.chat(BODY)).ok, true);
+  assert.deepEqual(sleeps, []);
+});
+
+test('a request waiting for a shared pause also gives up when the signal aborts', async (t) => {
+  const script = [{ status: 429, json: oaErr('slow', 'requests'), headers: { 'retry-after': '20' } }];
+  const { client } = await setup(t, { script }, { maxRetries: 0, sleep: (ms, signal) => new Promise((resolve) => { const tm = setTimeout(resolve, ms); signal?.addEventListener('abort', () => clearTimeout(tm)); }) });
+  await client.chat(BODY);
+  const controller = new AbortController();
+  const run = client.chat(BODY, { signal: controller.signal });
+  setTimeout(() => controller.abort(), 20);
+  await assert.rejects(run, AbortedError);
 });
