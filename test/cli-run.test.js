@@ -2,63 +2,16 @@
 // temporary --out and FINEPORT_TEST_BASE_URL, and never the developer's env.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createMock, MOCK_MODEL } from './mock-openai.js';
+import { MOCK_MODEL } from './mock-openai.js';
 import { validate } from './helpers/validate.js';
+import { KEY, tempRoot, runCli, mockFor, writePrompts, promptLines, answers, chatCount, sentIds, baseArgs, manifestFor } from './helpers/cli.js';
 
-const bin = fileURLToPath(new URL('../bin/fineport-baseline.js', import.meta.url));
 const schema = JSON.parse(readFileSync(new URL('../schema/answer.v1.schema.json', import.meta.url), 'utf8'));
-const KEY = 'sk-test-CLIKEY-1234567890abcdef';
-const root = mkdtempSync(join(tmpdir(), 'fineport-cli-'));
-process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+const { fresh } = tempRoot('fineport-cli-');
 let n = 0;
-const fresh = (name = 'case') => { const d = join(root, `${name}-${++n}`); mkdirSync(d); return d; };
-
-/** Run the CLI. Resolves { status, signal, stderr, stdout }. `onSpawn` gets the child. */
-function runCli(args, { mock, env = {}, onSpawn } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [bin, ...args], {
-      env: { PATH: process.env.PATH, OPENAI_API_KEY: KEY, FINEPORT_TEST_BASE_URL: mock ? mock.baseUrl : 'http://127.0.0.1:9/v1', ...env },
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
-    child.on('error', reject);
-    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
-    onSpawn?.(child);
-  });
-}
-
-async function mockFor(t, options) {
-  const mock = await createMock(options);
-  t.after(() => mock.close());
-  return mock;
-}
-
-const writePrompts = (dir, lines, name = 'prompts.jsonl') => {
-  const path = join(dir, name);
-  writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
-  return path;
-};
-const promptLines = (count, prefix = 'q') => Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i + 1}`, messages: [{ role: 'user', content: `${prefix} question ${i + 1}` }] }));
-const answers = (out) => readFileSync(join(out, 'answers.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-const chatCount = (mock) => mock.requests.filter((r) => r.path === '/v1/chat/completions').length;
-const sentIds = (mock, prompts) => mock.requests.map((r) => prompts.find((p) => p.messages[0].content === r.body?.messages?.[0]?.content)?.id);
-const baseArgs = (prompts, out) => ['--model', MOCK_MODEL, '--prompts', prompts, '--out', out, '--repeat', '0'];
-
-function manifestFor(settings = {}, extra = {}) {
-  return {
-    format: 'fineport.baseline.v1', model: MOCK_MODEL,
-    settings: { temperature_mode: 'zero', max_completion_tokens: null, system_prompt_sha256: null, seed: null, logprobs: false, ...settings },
-    ...extra,
-  };
-}
 
 // ---------- a full run, failures and resume ----------
 
@@ -169,6 +122,7 @@ test('a different --model: refused from the manifest, and from the answers alone
   const prompts = writePrompts(dir, promptLines(2));
   assert.equal((await runCli(baseArgs(prompts, out), { mock: await mockFor(t) })).status, 0);
 
+  rmSync(join(out, 'manifest.json')); // as after a hard crash before FIN-14, or an older folder
   const mock = await mockFor(t);
   const noManifest = await runCli(['--model', 'ft:gpt-4o-mini:acme::other', '--prompts', prompts, '--out', out], { mock });
   assert.equal(noManifest.status, 2);

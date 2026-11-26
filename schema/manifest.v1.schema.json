@@ -121,7 +121,7 @@
       }
     },
     "fine_tune": {
-      "description": "Fine-tuning job lookup and file downloads. null when --skip-files was used.",
+      "description": "Fine-tuning job lookup and file downloads. null when --skip-files was used, or when the lookup has not run (yet).",
       "type": ["object", "null"],
       "additionalProperties": true,
       "required": ["job_found", "job_id", "pages_scanned", "error", "files"],
@@ -162,7 +162,7 @@
       }
     },
     "repeat": {
-      "description": "Repeat-sample summary (repeats.jsonl). null when settings.repeat is 0 or no prompt was ok.",
+      "description": "Repeat-sample summary (repeats.jsonl). null when settings.repeat is 0, no prompt was ok, or the sample has not run (yet).",
       "type": ["object", "null"],
       "additionalProperties": true,
       "required": ["requested", "sent", "ok", "identical_output", "seed", "stopped_reason"],
@@ -181,8 +181,8 @@
       "format": "date-time"
     },
     "finished_at": {
-      "description": "End of the latest run (ISO-8601 UTC).",
-      "type": "string",
+      "description": "End of the latest run (ISO-8601 UTC), or null while it is in progress or if it never finished (a hard crash).",
+      "type": ["string", "null"],
       "format": "date-time"
     },
     "runs": {
@@ -194,7 +194,7 @@
         "required": ["started_at", "finished_at", "interrupted", "stopped_reason", "counts"],
         "properties": {
           "started_at": { "type": "string", "format": "date-time" },
-          "finished_at": { "type": "string", "format": "date-time" },
+          "finished_at": { "description": "End of this run, or null while it is in progress or if it never finished (a hard crash).", "type": ["string", "null"], "format": "date-time" },
           "interrupted": { "description": "true if stopped by Ctrl-C (SIGINT).", "type": "boolean" },
           "stopped_reason": { "description": "Why a fatal error stopped the run (for example insufficient_quota), or null.", "type": ["string", "null"] },
           "counts": {

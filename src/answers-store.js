@@ -6,9 +6,10 @@
 // - answers for prompts that are no longer in the prompts file move to
 //   answers.removed.jsonl instead of being deleted, and come back (without
 //   being re-sent) when the prompt does.
-import { open, mkdir, readFile, rename, stat, truncate, unlink, writeFile } from 'node:fs/promises';
+import { open, mkdir, readFile, stat, truncate, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ResumeError } from './resume.js';
+import { writeAtomic } from './atomic-write.js';
 import { printable } from './printable.js';
 
 export const ANSWERS = 'answers.jsonl';
@@ -19,7 +20,6 @@ const NEWLINE = 0x0a;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isRecord = (v) => isObject(v) && typeof v.id === 'string' && typeof v.status === 'string' && typeof v.request_sha256 === 'string';
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function readIfExists(path) {
   try {
@@ -68,31 +68,6 @@ async function repairTail(path, buffer, warn) {
   await truncate(path, start);
   warn(`${ANSWERS} line ${line} was cut off by an interrupted write; it was removed and that prompt will be sent again.`);
   return buffer.subarray(0, start);
-}
-
-/** fs.rename, retried briefly on Windows, where antivirus or indexers can hold a file open. */
-async function renameWithRetry(from, to) {
-  for (let i = 0; ; i++) {
-    try {
-      return await rename(from, to);
-    } catch (e) {
-      if (POSIX || i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
-      await delay(100 * (i + 1));
-    }
-  }
-}
-
-/** Write a whole file safely: <name>.tmp, flushed to disk, then renamed over the original. */
-async function writeAtomic(path, text) {
-  const tmp = `${path}.tmp`;
-  const fh = await open(tmp, 'w', 0o600);
-  try {
-    await fh.writeFile(text);
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
-  await renameWithRetry(tmp, path);
 }
 
 /** Best effort: make a rename durable by syncing the folder (POSIX only). */
@@ -161,6 +136,18 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
     shouldSkip(prompt) {
       const record = known(prompt.id);
       return record?.status === 'ok' && record.request_sha256 === prompt.requestSha256;
+    },
+
+    /** ok and failed among the latest records for the prompts in this file (manifest counts at the start of a run). */
+    counts() {
+      let ok = 0;
+      let failed = 0;
+      for (const p of prompts) {
+        const status = known(p.id)?.status;
+        if (status === 'ok') ok++;
+        else if (status !== undefined) failed++;
+      }
+      return { ok, failed };
     },
 
     /** Append one record as one line. Writes are serialized, so lines never interleave. */
