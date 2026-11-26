@@ -1,0 +1,229 @@
+// answers.jsonl: append each record as it arrives, resume from what's there,
+// and compact at the end (FORMAT.md, "Output folder" and "answers.jsonl").
+// Paid answers are never lost (BASE-0006):
+// - a half-written last line is cut off before anything is appended, so the
+//   next record can't be glued onto it;
+// - answers for prompts that are no longer in the prompts file move to
+//   answers.removed.jsonl instead of being deleted, and come back (without
+//   being re-sent) when the prompt does.
+import { open, mkdir, readFile, rename, stat, truncate, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ResumeError } from './resume.js';
+import { printable } from './printable.js';
+
+export const ANSWERS = 'answers.jsonl';
+export const REMOVED = 'answers.removed.jsonl';
+const GITIGNORE = "# fineport-baseline output: contains your production prompts and answers. Don't commit it.\n*\n";
+const POSIX = process.platform !== 'win32';
+const NEWLINE = 0x0a;
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isRecord = (v) => isObject(v) && typeof v.id === 'string' && typeof v.status === 'string' && typeof v.request_sha256 === 'string';
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function readIfExists(path) {
+  try {
+    return await readFile(path);
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+/**
+ * Records from a JSONL buffer, latest per id. Unreadable lines are skipped and
+ * reported by line number only, never by content.
+ */
+function parseRecords(buffer, name, warn) {
+  const latest = new Map();
+  const bad = [];
+  buffer.toString('utf8').split('\n').forEach((text, i) => {
+    if (text.trim() === '') return;
+    let value;
+    try { value = JSON.parse(text); } catch { value = undefined; }
+    if (isRecord(value)) latest.set(value.id, value);
+    else bad.push(i + 1);
+  });
+  if (bad.length > 0) {
+    warn(`${name}: ${bad.length} line${bad.length === 1 ? '' : 's'} couldn't be read (line ${bad.slice(0, 5).join(', ')}${bad.length > 5 ? ', ...' : ''}) and ${bad.length === 1 ? 'was' : 'were'} ignored; those prompts will be sent again.`);
+  }
+  return latest;
+}
+
+/**
+ * If the file doesn't end with a newline, the last line was cut off by a
+ * crash or a forced exit mid-write. A complete record only missing its
+ * newline is kept; anything else is cut off. Returns the fixed buffer.
+ */
+async function repairTail(path, buffer, warn) {
+  if (buffer.length === 0 || buffer[buffer.length - 1] === NEWLINE) return buffer;
+  const start = buffer.lastIndexOf(NEWLINE) + 1;
+  const line = buffer.subarray(0, start).filter((b) => b === NEWLINE).length + 1;
+  let value;
+  try { value = JSON.parse(buffer.subarray(start).toString('utf8')); } catch { value = undefined; }
+  if (isRecord(value)) {
+    await writeFile(path, '\n', { flag: 'a' });
+    return Buffer.concat([buffer, Buffer.from('\n')]);
+  }
+  await truncate(path, start);
+  warn(`${ANSWERS} line ${line} was cut off by an interrupted write; it was removed and that prompt will be sent again.`);
+  return buffer.subarray(0, start);
+}
+
+/** fs.rename, retried briefly on Windows, where antivirus or indexers can hold a file open. */
+async function renameWithRetry(from, to) {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(from, to);
+    } catch (e) {
+      if (POSIX || i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      await delay(100 * (i + 1));
+    }
+  }
+}
+
+/** Write a whole file safely: <name>.tmp, flushed to disk, then renamed over the original. */
+async function writeAtomic(path, text) {
+  const tmp = `${path}.tmp`;
+  const fh = await open(tmp, 'w', 0o600);
+  try {
+    await fh.writeFile(text);
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await renameWithRetry(tmp, path);
+}
+
+/** Best effort: make a rename durable by syncing the folder (POSIX only). */
+async function syncDir(dir) {
+  if (!POSIX) return;
+  try {
+    const fh = await open(dir, 'r');
+    try { await fh.sync(); } finally { await fh.close(); }
+  } catch { /* not supported everywhere; the data itself is already synced */ }
+}
+
+/** Create the output folder (0700) and its .gitignore, or check an existing one. */
+async function prepareFolder(outDir, label, warn) {
+  const existing = await stat(outDir).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+  if (existing === null) {
+    await mkdir(outDir, { recursive: true, mode: 0o700 });
+  } else if (POSIX && (existing.mode & 0o077) !== 0) {
+    // Never loosen or change permissions on a folder the user already has.
+    warn(`${label} can be read by other users on this computer (mode ${(existing.mode & 0o777).toString(8)}). It holds production prompts and answers; consider chmod 700.`);
+  }
+  try {
+    await writeFile(join(outDir, '.gitignore'), GITIGNORE, { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+}
+
+/**
+ * @param {string} outDir
+ * @param {object} options
+ * @param {Array<{ id: string, line: number, requestSha256: string }>} options.prompts all prompts in the file
+ * @param {string} options.model --model; saved answers from another model stop the run (ResumeError)
+ * @param {string} [options.label] how to name the folder in messages (the --out value)
+ * @param {(message: string) => void} [options.warn]
+ */
+export async function openStore(outDir, { prompts, model, label = outDir, warn = () => {} }) {
+  const answersPath = join(outDir, ANSWERS);
+  const removedPath = join(outDir, REMOVED);
+
+  // Read everything first, and check the model, before changing anything.
+  let answersBuffer = await readIfExists(answersPath);
+  const removedBuffer = await readIfExists(removedPath);
+  const latest = answersBuffer === null ? new Map() : parseRecords(answersBuffer, ANSWERS, () => {});
+  const removed = removedBuffer === null ? new Map() : parseRecords(removedBuffer, REMOVED, warn);
+  for (const record of [...latest.values(), ...removed.values()]) {
+    const used = record.request?.model;
+    if (typeof used === 'string' && used !== model) {
+      throw new ResumeError(`Can't resume in ${label}: it has answers from --model ${printable(used, 200)}, this run uses ${printable(model, 200)}. Re-run with the same --model, or use a new --out folder.`);
+    }
+  }
+
+  await prepareFolder(outDir, label, warn);
+  if (answersBuffer !== null) {
+    answersBuffer = await repairTail(answersPath, answersBuffer, warn);
+    latest.clear();
+    for (const [id, record] of parseRecords(answersBuffer, ANSWERS, warn)) latest.set(id, record);
+  }
+
+  const known = (id) => latest.get(id) ?? removed.get(id);
+  const fh = await open(answersPath, 'a', 0o600);
+  let chain = Promise.resolve();
+  let closed = false;
+
+  return {
+    /** Skip a prompt only if its latest record is ok and was made from the same request. */
+    shouldSkip(prompt) {
+      const record = known(prompt.id);
+      return record?.status === 'ok' && record.request_sha256 === prompt.requestSha256;
+    },
+
+    /** Append one record as one line. Writes are serialized, so lines never interleave. */
+    append(record) {
+      if (closed) return Promise.reject(new Error('The answers file is already closed.'));
+      const write = chain.then(async () => {
+        await fh.appendFile(`${JSON.stringify(record)}\n`);
+        latest.set(record.id, record);
+      });
+      chain = write.catch(() => {});
+      return write;
+    },
+
+    /**
+     * Rewrite answers.jsonl with the latest record per prompt, in prompt-file
+     * order, and move answers for prompts no longer in the file to
+     * answers.removed.jsonl. Safe to call more than once.
+     * @returns {Promise<{ ok: number, failed: number, moved: number, restored: number }>}
+     */
+    async compact() {
+      await chain;
+      if (!closed) {
+        closed = true;
+        await fh.close();
+      }
+      const ids = new Set(prompts.map((p) => p.id));
+      const kept = [];
+      let restored = 0;
+      for (const p of [...prompts].sort((a, b) => a.line - b.line)) {
+        let record = latest.get(p.id);
+        if (!record && removed.has(p.id)) {
+          record = removed.get(p.id);
+          restored++;
+        }
+        if (!record) continue;
+        // `line` is where the prompt is in the current file.
+        kept.push(record.line === p.line ? record : { ...record, line: p.line });
+      }
+      const gone = new Map(removed);
+      let moved = 0;
+      for (const [id, record] of latest) {
+        if (ids.has(id)) continue;
+        gone.set(id, record);
+        moved++;
+      }
+      for (const id of ids) gone.delete(id);
+
+      await writeAtomic(answersPath, kept.map((r) => `${JSON.stringify(r)}\n`).join(''));
+      if (gone.size > 0) {
+        await writeAtomic(removedPath, [...gone.values()].map((r) => `${JSON.stringify(r)}\n`).join(''));
+      } else if (removedBuffer !== null) {
+        await unlink(removedPath).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+      }
+      await syncDir(outDir);
+
+      // Later compactions see the files as they now are.
+      latest.clear();
+      for (const r of kept) latest.set(r.id, r);
+      removed.clear();
+      for (const [id, r] of gone) removed.set(id, r);
+
+      const ok = kept.filter((r) => r.status === 'ok').length;
+      return { ok, failed: kept.length - ok, moved, restored };
+    },
+  };
+}

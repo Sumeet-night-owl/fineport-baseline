@@ -17,5 +17,6 @@ Open and needs-review rows are listed first.
 | [BASE-0003](BASE-0003-system-file-bom-and-final-newline-removed.md) | The --system file is sent with a BOM and one final newline removed | accepted | cli | 2026-11-25 |
 | [BASE-0004](BASE-0004-which-api-errors-stop-the-run.md) | Which API errors stop the run, which are retried, and which fail one prompt | accepted | openai | 2026-11-25 |
 | [BASE-0005](BASE-0005-stopping-a-run-and-shared-rate-limit-pause.md) | Stopping a run abandons prompts waiting to retry without a record; a server wait pauses all requests to that endpoint | accepted | recorder | 2026-11-25 |
+| [BASE-0006](BASE-0006-paid-answers-are-never-lost.md) | Paid answers are never lost; a half-written last line is repaired, and answers for removed prompts are moved aside | accepted | recorder | 2026-11-26 |
 
 Dates are when the decision was made (from the code or commit), not when the record was written.

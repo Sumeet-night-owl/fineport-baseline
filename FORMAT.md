@@ -27,6 +27,7 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 ```
 <out>/                          # default ./fineport-baseline
 ├── answers.jsonl               # one record per prompt
+├── answers.removed.jsonl       # answers for prompts no longer in the prompts file, if any
 ├── manifest.json               # run info, settings, counts, checksums
 ├── fine-tune-job.json          # the OpenAI job that produced the model, if found
 ├── fine-tune-checkpoints.json  # the job's checkpoints, if available
@@ -40,12 +41,14 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 - Files in `training-files/` are named `<kind>-<file id>-<filename>`, where `kind` is `training`, `validation` or `result` and the filename keeps only `[A-Za-z0-9._-]` (other characters become `_`, max 100 characters).
 - On POSIX systems the folder is created with mode `0700` and every file in it with mode `0600`. The folder holds production prompts and answers.
 - `.gitignore` is only written if the folder doesn't already have one.
+- `answers.removed.jsonl` is a side file **outside the v1 contract**: readers must not depend on it. When a prompt is no longer in the prompts file, its answer moves here instead of being deleted, so a run with a shorter prompts file never throws away paid answers. It has the same record format as `answers.jsonl`, one record per `id`. If the prompt comes back in a later run, its answer moves back to `answers.jsonl` without being sent again (see BASE-0006). The file is removed when it would be empty.
 
 ## answers.jsonl
 
 - UTF-8, one JSON object per line, each line ending with `\n`.
 - At most one record per prompt after compaction, ordered by `line`. A prompt has no record until a run finishes it: one not reached before Ctrl-C or a fatal error, or one that was waiting to retry when the run stopped (see BASE-0005), has none, and the next run sends it. While a run is in progress the file may hold several records for the same `id`. At the end of every run (including interrupted ones) it's compacted to the latest record per `id`. Readers that open a file mid-run should keep the last record per `id`.
-- A truncated last line can only come from a crash mid-write. Readers should skip it.
+- A truncated last line can only come from a crash mid-write. Readers should skip it. fineport-baseline itself repairs it before writing anything else: a complete record missing only its final newline is kept, anything else is cut off with a warning and that prompt is sent again (BASE-0006).
+- A record's `line` is the prompt's line in the prompts file of the latest run. Compaction updates it when lines move.
 - Every v1.0 field below is always present. Fields that don't apply are `null`, never missing. Fields added later in v1 are optional and marked as such (see [Compatibility rules](#compatibility-rules)).
 
 ### Answer record

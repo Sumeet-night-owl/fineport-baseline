@@ -1,0 +1,3 @@
+# Keep LF everywhere, including Windows checkouts: tests compare file
+# contents byte for byte, and the format files are LF-only.
+* text=auto eol=lf

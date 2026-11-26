@@ -9,12 +9,18 @@ permissions:
 
 jobs:
   test:
-    name: npm test (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    name: npm test (Node ${{ matrix.node }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node: [18, 20, 22, 24]
+        # Windows: compaction renames over answers.jsonl, which can fail there
+        # if a handle is still open (FIN-13). One Node version is enough.
+        include:
+          - os: windows-latest
+            node: 22
     steps:
       - uses: actions/checkout@v4
         with:
