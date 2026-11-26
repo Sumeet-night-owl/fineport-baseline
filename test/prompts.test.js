@@ -319,9 +319,11 @@ test('readSystemPrompt removes a BOM and one trailing newline, nothing else', as
 // ---------- the bin ----------
 
 const bin = fileURLToPath(new URL('../bin/fineport-baseline.js', import.meta.url));
-const run = (args) => spawnSync(process.execPath, [bin, ...args], {
+// Offline: a closed localhost port, a temporary --out, no retries.
+let outCount = 0;
+const run = (args) => spawnSync(process.execPath, [bin, ...args, '--out', join(dir, `out-${++outCount}`), '--max-retries', '0'], {
   encoding: 'utf8',
-  env: { PATH: process.env.PATH, OPENAI_API_KEY: 'sk-test-SECRET-1234567890' },
+  env: { PATH: process.env.PATH, OPENAI_API_KEY: 'sk-test-SECRET-1234567890', FINEPORT_TEST_BASE_URL: 'http://127.0.0.1:9/v1' },
 });
 
 test('bin: a broken prompts file exits 2 and lists every problem on stderr, without prompt text', () => {
@@ -339,7 +341,7 @@ test('bin: --system text is used, and its trailing newline is not sent', () => {
   const system = join(dir, 'sys.txt');
   writeFileSync(system, 'Be terse.\n');
   const r = run(['--model', 'ft:x', '--prompts', file(jsonl({ prompt: 'hi' })), '--system', system]);
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 1, 'the one prompt fails offline');
   assert.match(r.stderr, /Read 1 prompt\./);
   assert.ok(!r.stderr.includes('Warning: No --system'), r.stderr);
 });

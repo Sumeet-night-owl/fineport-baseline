@@ -262,8 +262,14 @@ test('every option parseConfig accepts is in --help, and nothing extra', () => {
 // ---------- the bin ----------
 
 const bin = fileURLToPath(new URL('../bin/fineport-baseline.js', import.meta.url));
-// Never inherit the developer's real environment (it may hold a real key).
-const run = (args, env = {}) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+// Never inherit the developer's real environment (it may hold a real key),
+// and never reach OpenAI: requests go to a closed localhost port, answers to
+// a temporary folder, and nothing is retried.
+let outCount = 0;
+const OFFLINE = 'http://127.0.0.1:9/v1';
+const run = (args, env = {}) => spawnSync(process.execPath, [bin, ...args, '--out', join(dir, `out-${++outCount}`), '--max-retries', '0'], {
+  encoding: 'utf8', env: { PATH: process.env.PATH, FINEPORT_TEST_BASE_URL: OFFLINE, ...env },
+});
 
 test('bin: --help goes to stdout, exit 0', () => {
   const r = run(['--help']);
@@ -282,13 +288,13 @@ test('bin: errors go to stderr with exit 2, stdout stays empty', () => {
   assert.match(noKey.stderr, /^OPENAI_API_KEY isn't set/);
 });
 
-test('bin: valid options print warnings to stderr and do not claim success yet', () => {
+test('bin: valid options print warnings to stderr; a prompt that fails exits 1', () => {
   const r = run(BASE, { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: 'https://proxy.example.com/v1' });
   assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /^Warning: OPENAI_BASE_URL is set but ignored/);
   assert.match(r.stderr, /Read 1 prompt\.\n/);
-  assert.match(r.stderr, /recording isn't built yet/);
+  assert.match(r.stderr, /Answers: 0 ok, 1 failed\./);
   assert.ok(!r.stderr.includes(KEY));
 });
 
