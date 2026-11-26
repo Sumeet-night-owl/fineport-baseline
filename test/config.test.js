@@ -60,7 +60,7 @@ test('defaults', () => {
     maxRetries: 6,
     timeoutMs: 60_000,
     skipFiles: false,
-    repeat: 20,
+    repeat: 100,
     maxWaitMs: 300_000,
     baseUrl: OPENAI_BASE_URL,
     extraHeaders: {},
@@ -120,8 +120,8 @@ test('integer options enforce their ranges', () => {
   for (const [flag, value, re] of cases) fails([...BASE, flag, ...(value === undefined ? [] : [value])], re);
 });
 
-test('--repeat: default 20, 0 allowed, 500 allowed, 501 rejected', () => {
-  assert.equal(ok().repeat, 20);
+test('--repeat: default 100 (BASE-0007), 0 allowed, 500 allowed, 501 rejected', () => {
+  assert.equal(ok().repeat, 100);
   assert.equal(ok(['--repeat', '0']).repeat, 0);
   assert.equal(ok(['--repeat', '500']).repeat, 500);
   fails([...BASE, '--repeat', '501'], /--repeat/);

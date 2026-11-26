@@ -227,7 +227,12 @@ SHA-256: `cfe56a9bbbc8b01ceff5ecc61cb74e736bac7e267b54614efd9cf71ca45802fb`
 
 ## repeats.jsonl
 
-OpenAI models aren't perfectly deterministic, even at temperature 0. After the main run, fineport-baseline re-sends a random sample of `ok` prompts (`--repeat n`, default 20) with exactly the same `request` body. The scorer uses the result to measure how often the model disagrees with itself.
+OpenAI models aren't perfectly deterministic, even at temperature 0. After the main run, fineport-baseline re-sends a random sample of `ok` prompts (`--repeat n`, default 100, capped at the number of `ok` prompts) with exactly the same `request` body. The scorer uses the result to measure how often the model disagrees with itself (its noise floor). With 100 repeats that all come back identical, that rate is below about 3% (95% confidence); with 20 it could still be up to about 15% (see BASE-0007).
+
+- **Which prompts:** each `ok` prompt is ranked by SHA-256 of `<seed>:<id>`, with the seed stored in `manifest.json` (`repeat.seed`) and reused on resume. Prompts that already have a repeat come first, then the rest by rank, up to `n`. So the sample doesn't change when prompts are added, removed or retried, and repeats already done stay in it.
+- **When a repeat counts:** only when its `request_sha256` matches the original record in `answers.jsonl`. If a prompt was edited, its old repeat no longer counts, and the next run sends a new one. Repeat records are never deleted: one whose prompt was edited or removed stays in the file, and readers must ignore it.
+- **Only after a main run that finished.** A run stopped by Ctrl-C or a fatal error sends no repeats, and the manifest keeps the earlier `repeat` summary.
+- **Exit codes:** a failed repeat doesn't change the exit code (it isn't a missing answer); the next run retries it. A fatal error during repeats stops the run (exit 2) and is recorded in `repeat.stopped_reason` and that run's `runs[].stopped_reason`; `answers.jsonl` is left as it was.
 
 Each line has the same shape as an answer record, with these differences:
 
@@ -239,7 +244,7 @@ Each line has the same shape as an answer record, with these differences:
 | `repeat_index` | integer ≥ 1 | `1` for the first repeat of a prompt. |
 <!-- /fields:repeat -->
 
-`request`, `request_sha256`, `line`, `reference` and `metadata` are copied from the original record. The same compaction rules apply (latest record per `id`).
+`request`, `request_sha256`, `line`, `reference` and `metadata` are copied from the original record. The same compaction rules apply (latest record per `id`), and the same half-written-line repair as `answers.jsonl`. Records are ordered by `line`; records that no longer count come after the others.
 
 ## manifest.json
 
@@ -303,9 +308,9 @@ Written twice per run: once when the run starts, and again when it ends, includi
 | `fine_tune.files[].reason` | string or null | Why it wasn't saved. |
 | `repeat` | object or null | Repeat-sample summary. `null` when `settings.repeat` is `0`, no prompt was `ok`, or the sample hasn't run (yet). |
 | `repeat.requested` | integer ≥ 0 | `min(settings.repeat, ok prompts)`. |
-| `repeat.sent` | integer ≥ 0 | Repeats sent (including ones from earlier runs). |
+| `repeat.sent` | integer ≥ 0 | Prompts in the sample with a counting repeat (`ok` or failed), including ones from earlier runs. |
 | `repeat.ok` | integer ≥ 0 | Repeats with `status: "ok"`. |
-| `repeat.identical_output` | integer ≥ 0 | Repeats whose `output_text` exactly matched the original answer. A quick signal only; the scorer compares at field level. |
+| `repeat.identical_output` | integer ≥ 0 | `ok` repeats whose `output_text` exactly matched the original answer (both `null` counts as a match). A quick signal only; the scorer compares at field level. |
 | `repeat.seed` | integer | Seed of the shuffle that picked the sample, so it can be reproduced. Reused on resume. |
 | `repeat.stopped_reason` | string or null | Why the sample stopped early (for example `insufficient_quota`), or `null`. |
 | `started_at` | string | Start of the first run. ISO-8601 UTC. |

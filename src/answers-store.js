@@ -1,5 +1,6 @@
-// answers.jsonl: append each record as it arrives, resume from what's there,
-// and compact at the end (FORMAT.md, "Output folder" and "answers.jsonl").
+// answers.jsonl (and repeats.jsonl, FIN-26): append each record as it
+// arrives, resume from what's there, and compact at the end (FORMAT.md,
+// "Output folder", "answers.jsonl" and "repeats.jsonl").
 // Paid answers are never lost (BASE-0006):
 // - a half-written last line is cut off before anything is appended, so the
 //   next record can't be glued onto it;
@@ -14,6 +15,7 @@ import { printable } from './printable.js';
 
 export const ANSWERS = 'answers.jsonl';
 export const REMOVED = 'answers.removed.jsonl';
+export const REPEATS = 'repeats.jsonl';
 const GITIGNORE = "# fineport-baseline output: contains your production prompts and answers. Don't commit it.\n*\n";
 const POSIX = process.platform !== 'win32';
 const NEWLINE = 0x0a;
@@ -55,7 +57,7 @@ function parseRecords(buffer, name, warn) {
  * crash or a forced exit mid-write. A complete record only missing its
  * newline is kept; anything else is cut off. Returns the fixed buffer.
  */
-async function repairTail(path, buffer, warn) {
+async function repairTail(path, buffer, warn, name) {
   if (buffer.length === 0 || buffer[buffer.length - 1] === NEWLINE) return buffer;
   const start = buffer.lastIndexOf(NEWLINE) + 1;
   const line = buffer.subarray(0, start).filter((b) => b === NEWLINE).length + 1;
@@ -66,7 +68,7 @@ async function repairTail(path, buffer, warn) {
     return Buffer.concat([buffer, Buffer.from('\n')]);
   }
   await truncate(path, start);
-  warn(`${ANSWERS} line ${line} was cut off by an interrupted write; it was removed and that prompt will be sent again.`);
+  warn(`${name} line ${line} was cut off by an interrupted write; it was removed and that prompt will be sent again.`);
   return buffer.subarray(0, start);
 }
 
@@ -103,15 +105,17 @@ async function prepareFolder(outDir, label, warn) {
  * @param {string} [options.label] how to name the folder in messages (the --out value)
  * @param {(message: string) => void} [options.warn]
  */
-export async function openStore(outDir, { prompts, model, label = outDir, warn = () => {} }) {
-  const answersPath = join(outDir, ANSWERS);
-  const removedPath = join(outDir, REMOVED);
+export async function openStore(outDir, { prompts, model, label = outDir, warn = () => {}, file = ANSWERS, removedFile = REMOVED }) {
+  const answersPath = join(outDir, file);
+  // removedFile null (repeats.jsonl): records not in `prompts` stay in the
+  // file at compaction instead of moving to a side file.
+  const removedPath = removedFile === null ? null : join(outDir, removedFile);
 
   // Read everything first, and check the model, before changing anything.
   let answersBuffer = await readIfExists(answersPath);
-  const removedBuffer = await readIfExists(removedPath);
-  const latest = answersBuffer === null ? new Map() : parseRecords(answersBuffer, ANSWERS, () => {});
-  const removed = removedBuffer === null ? new Map() : parseRecords(removedBuffer, REMOVED, warn);
+  const removedBuffer = removedPath === null ? null : await readIfExists(removedPath);
+  const latest = answersBuffer === null ? new Map() : parseRecords(answersBuffer, file, () => {});
+  const removed = removedBuffer === null ? new Map() : parseRecords(removedBuffer, removedFile, warn);
   for (const record of [...latest.values(), ...removed.values()]) {
     const used = record.request?.model;
     if (typeof used === 'string' && used !== model) {
@@ -121,9 +125,9 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
 
   await prepareFolder(outDir, label, warn);
   if (answersBuffer !== null) {
-    answersBuffer = await repairTail(answersPath, answersBuffer, warn);
+    answersBuffer = await repairTail(answersPath, answersBuffer, warn, file);
     latest.clear();
-    for (const [id, record] of parseRecords(answersBuffer, ANSWERS, warn)) latest.set(id, record);
+    for (const [id, record] of parseRecords(answersBuffer, file, warn)) latest.set(id, record);
   }
 
   const known = (id) => latest.get(id) ?? removed.get(id);
@@ -132,6 +136,9 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
   let closed = false;
 
   return {
+    /** The latest record for an id (from either file), or undefined. */
+    get: (id) => known(id),
+
     /** Skip a prompt only if its latest record is ok and was made from the same request. */
     shouldSkip(prompt) {
       const record = known(prompt.id);
@@ -152,7 +159,7 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
 
     /** Append one record as one line. Writes are serialized, so lines never interleave. */
     append(record) {
-      if (closed) return Promise.reject(new Error('The answers file is already closed.'));
+      if (closed) return Promise.reject(new Error(`${file} is already closed.`));
       const write = chain.then(async () => {
         await fh.appendFile(`${JSON.stringify(record)}\n`);
         latest.set(record.id, record);
@@ -162,9 +169,10 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
     },
 
     /**
-     * Rewrite answers.jsonl with the latest record per prompt, in prompt-file
-     * order, and move answers for prompts no longer in the file to
-     * answers.removed.jsonl. Safe to call more than once.
+     * Rewrite the file with the latest record per prompt, in prompt-file
+     * order, and move answers for prompts no longer in the file to the side
+     * file (or, without one, keep them after the others). Safe to call more
+     * than once. `prompts` is read here, so it may be filled after opening.
      * @returns {Promise<{ ok: number, failed: number, moved: number, restored: number }>}
      */
     async compact() {
@@ -194,6 +202,15 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
       // 2. answers.jsonl is rewritten.
       // 3. Only then do restored records leave the side file.
       const toLines = (records) => records.map((r) => `${JSON.stringify(r)}\n`).join('');
+      if (removedPath === null) {
+        for (const [id, record] of latest) if (!ids.has(id)) kept.push(record);
+        await writeAtomic(answersPath, toLines(kept));
+        await syncDir(outDir);
+        latest.clear();
+        for (const r of kept) latest.set(r.id, r);
+        const ok = kept.filter((r) => r.status === 'ok').length;
+        return { ok, failed: kept.length - ok, moved: 0, restored: 0 };
+      }
       const widened = new Map(removed);
       let moved = 0;
       for (const [id, record] of latest) {

@@ -85,7 +85,7 @@ export async function createMock(options = {}) {
     model: MOCK_MODEL, rateLimitTimes: 0, serverErrorTimes: 0, badRequestMarker: null,
     insufficientQuota: false, unauthorized: false, slowMs: 0,
     jobPage: 1, jobsPerPage: 20, noJob: false, jobsForbidden: false,
-    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], ...options,
+    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, ...options,
   };
   // Scripted responses, served in order to matching requests before the
   // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
@@ -110,8 +110,18 @@ export async function createMock(options = {}) {
     res.end(JSON.stringify(body));
   };
 
+  const askedTimes = new Map(); // prompt text -> times asked (changingAnswerMarker)
   function chatCompletion(body) {
-    const content = JSON.stringify({ label: `L${lastUserText(body.messages).length}` });
+    const text = lastUserText(body.messages);
+    let label = `L${text.length}`;
+    // A prompt containing changingAnswerMarker gets a different answer each
+    // time it's asked, like a model that disagrees with itself (FIN-26).
+    if (o.changingAnswerMarker && text.includes(o.changingAnswerMarker)) {
+      const times = (askedTimes.get(text) ?? 0) + 1;
+      askedTimes.set(text, times);
+      label += `-v${times}`;
+    }
+    const content = JSON.stringify({ label });
     const promptTokens = JSON.stringify(body.messages).length >> 2;
     const completionTokens = content.length >> 2;
     const logprobs = body.logprobs

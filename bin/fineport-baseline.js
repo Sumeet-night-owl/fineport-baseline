@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { buildRecord } from '../src/record.js';
 import { runAll } from '../src/runner.js';
 import { createProgress } from '../src/progress.js';
+import { runRepeats } from '../src/repeat.js';
 import { EXIT } from '../src/exit-codes.js';
 
 // All human output goes to stderr; stdout is only for --help and --version.
@@ -119,10 +120,10 @@ async function main() {
   // in progress (finished_at null), then finished. Never earlier, so a
   // refused or invalid run leaves an existing manifest untouched.
   const run = { started_at: new Date().toISOString(), finished_at: null, interrupted: false, stopped_reason: null, counts: { ok: 0, failed: 0, skipped_resumed: skipped } };
-  const saveManifest = async (totals) => {
+  const saveManifest = async (totals, repeat = null) => {
     const answers = await fileStats(join(config.outDir, ANSWERS));
     await writeManifest(config.outDir, buildManifest({
-      previous: manifest, config, systemPromptSha256, promptsFile, totals, run,
+      previous: manifest, config, systemPromptSha256, promptsFile, totals, run, repeat,
       answersFile: { sha256: answers.sha256, records: answers.nonBlankLines },
     }));
   };
@@ -177,34 +178,65 @@ async function main() {
     failure = e;
   } finally {
     progress.done();
-    process.off('SIGINT', onSigint);
   }
 
   const final = await store.compact();
-  run.finished_at = new Date().toISOString();
-  run.interrupted = Boolean(summary?.interrupted);
-  run.counts.ok = stats.ok;
-  run.counts.failed = stats.failed;
-  if (failure) {
-    run.stopped_reason = failure instanceof FatalApiError
-      ? (failure.error?.code ?? failure.error?.type ?? 'fatal_error')
-      : 'internal_error';
-  }
-  await saveManifest(final);
   if (final.moved > 0) {
     warn(`${plural(final.moved, 'answer')} for prompts no longer in the prompts file ${final.moved === 1 ? 'was' : 'were'} moved to ${REMOVED} (kept, not deleted).`);
   }
   if (final.restored > 0) say(`Restored ${plural(final.restored, 'answer')} from ${REMOVED} without sending them again.`);
 
-  if (failure) {
-    if (!(failure instanceof FatalApiError)) throw failure;
-    say(failure.message);
+  // The repeat sample (FIN-26), only after a main run that wasn't stopped.
+  // Failed repeats don't change the exit code; a fatal error stops the run.
+  let repeats = { summary: null, failure: null, interrupted: false };
+  if (!failure && !summary.interrupted) {
+    const answered = prompts.map((p) => store.get(p.id)).filter((r) => r?.status === 'ok');
+    const total = Math.min(config.repeat, answered.length);
+    if (total > 0) say(`Repeat check: re-asking ${plural(total, 'answered prompt')} to measure how often the model disagrees with itself.`);
+    const repeatProgress = createProgress({ total });
+    const repeatStats = { done: 0, ok: 0, failed: 0, retrying: 0 };
+    repeats = await runRepeats({
+      client, outDir: config.outDir, answers: answered, n: config.repeat, previousSeed: manifest?.repeat?.seed ?? null,
+      concurrency: config.concurrency, signal: controller.signal, model: config.model, label, warn,
+      onProgress: (record) => {
+        repeatStats.done++;
+        if (record.status === 'ok') repeatStats.ok++;
+        else repeatStats.failed++;
+        repeatProgress.update(repeatStats);
+      },
+    });
+    repeatProgress.done();
+  }
+  process.off('SIGINT', onSigint);
+
+  run.finished_at = new Date().toISOString();
+  run.interrupted = Boolean(summary?.interrupted || repeats.interrupted);
+  run.counts.ok = stats.ok;
+  run.counts.failed = stats.failed;
+  const stoppedBy = failure ?? repeats.failure;
+  if (stoppedBy) {
+    run.stopped_reason = stoppedBy instanceof FatalApiError
+      ? (stoppedBy.error?.code ?? stoppedBy.error?.type ?? 'fatal_error')
+      : 'internal_error';
+  }
+  // A run that didn't reach the repeats keeps the earlier summary (FORMAT.md).
+  const repeatBlock = config.repeat === 0 ? null : (repeats.summary ?? manifest?.repeat ?? null);
+  await saveManifest(final, repeatBlock);
+
+  if (stoppedBy) {
+    if (!(stoppedBy instanceof FatalApiError)) throw stoppedBy;
+    say(stoppedBy.message);
     say(`Answers received so far are saved in ${label}. Fix the problem and run the same command again to continue.`);
     return EXIT.STOPPED;
   }
   const missing = prompts.length - final.ok - final.failed;
   say(`Answers: ${final.ok} ok, ${final.failed} failed${missing > 0 ? `, ${missing} not sent yet` : ''}. Saved in ${label}.`);
-  if (summary.interrupted) {
+  const rs = repeats.summary;
+  if (rs) {
+    const failedRepeats = rs.requested - rs.ok;
+    say(`Repeat check: ${rs.identical_output} of ${rs.ok} answers identical on re-ask${failedRepeats > 0 ? ` (${plural(failedRepeats, 'repeat')} not done; run again to retry)` : ''}.`);
+  }
+  if (summary.interrupted || repeats.interrupted) {
     say('Stopped. Run the same command again to continue.');
     return EXIT.INTERRUPTED;
   }
