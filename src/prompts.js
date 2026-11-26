@@ -11,9 +11,11 @@ import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { canonicalSha256 } from './canonical-json.js';
+import { printable } from './printable.js';
 
 const ROLES = new Set(['system', 'user', 'assistant', 'tool', 'developer']);
 const MAX_ERRORS = 20;
+const MAX_SHOWN_ID_LENGTH = 80;
 
 export class PromptsFileError extends Error {
   constructor(errors, total) {
@@ -40,7 +42,7 @@ function checkMessages(messages) {
     const where = `messages[${i}]`;
     if (!isObject(m)) throw new LineError(`${where} must be an object with "role" and "content".`);
     if (!ROLES.has(m.role)) {
-      const shown = typeof m.role === 'string' && m.role.length <= 20 ? ` "${m.role}"` : '';
+      const shown = typeof m.role === 'string' && m.role.length <= 20 ? ` "${printable(m.role)}"` : '';
       throw new LineError(`${where} has ${m.role === undefined ? 'no "role"' : `an unknown role${shown}`}. Use system, user, assistant, tool or developer.`);
     }
     const okContent = typeof m.content === 'string' || Array.isArray(m.content)
@@ -156,7 +158,7 @@ export async function loadPrompts(path, { systemPrompt = null } = {}) {
     }
   }
   for (const p of parsed) {
-    if (seenId.has(p.id)) fail(p.line, `duplicate id "${p.id}" (also on line ${seenId.get(p.id)}). Ids must be unique.`);
+    if (seenId.has(p.id)) fail(p.line, `duplicate id "${printable(p.id, MAX_SHOWN_ID_LENGTH)}" (also on line ${seenId.get(p.id)}). Ids must be unique.`);
     else seenId.set(p.id, p.line);
   }
 

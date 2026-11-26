@@ -169,6 +169,12 @@ test('model warning cuts long ids to 80 characters and never shows non-string va
   assert.match(w, /^3 prompts set "model"/);
 });
 
+test('model warning escapes control characters in line model ids', () => {
+  const [w] = buildRequests([prompt({ model: 'ft:a\u001b[2J\u202e', messages: MESSAGES })], CONFIG).warnings;
+  assert.ok(w.includes('ft:a\\u001b[2J\\u202e'), w);
+  assert.doesNotMatch(w, /[\u0000-\u001f\u202e]/);
+});
+
 test('warnings never include prompt text', () => {
   const secret = 'CUSTOMER-SECRET-TEXT';
   const prompts = [prompt({ model: 'ft:z', stream: true, messages: [{ role: 'user', content: secret }] })];

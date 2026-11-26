@@ -154,6 +154,16 @@ test('duplicate ids are an error listing both line numbers', async () => {
   assert.deepEqual(errors, [`prompts-${n}.jsonl line 3: duplicate id "x" (also on line 1). Ids must be unique.`]);
 });
 
+test('ids and roles from the file are printed with control characters escaped', async () => {
+  const id = 'x\u001b[2J';
+  const errors = await errorsOf(jsonl({ id, prompt: 'a' }, { id, prompt: 'b' }, { messages: [{ role: 'u\u001b[31m', content: 'hi' }] }));
+  assert.ok(errors.some((e) => e.includes('duplicate id "x\\u001b[2J"')), errors.join('\n'));
+  assert.ok(errors.some((e) => e.includes('unknown role "u\\u001b[31m"')), errors.join('\n'));
+  for (const e of errors) assert.doesNotMatch(e, /[\u0000-\u001f]/);
+  const long = await errorsOf(jsonl({ id: 'y'.repeat(200), prompt: 'a' }, { id: 'y'.repeat(200), prompt: 'b' }));
+  assert.ok(long[0].includes(`duplicate id "${'y'.repeat(80)}…"`), long[0]);
+});
+
 test('an explicit id that collides with a content id is a duplicate too', async () => {
   const { prompts } = await load(jsonl({ prompt: 'a' }), { systemPrompt: 's' });
   const errors = await errorsOf(jsonl({ prompt: 'a' }, { id: prompts[0].id, prompt: 'b' }), { systemPrompt: 's' });

@@ -7,6 +7,8 @@
 // max_tokens / max_completion_tokens are sent as they are (see BASE-0002).
 // `n` other than 1 is rejected earlier, when the prompts file is read.
 
+import { printable } from './printable.js';
+
 const MAX_SHOWN_MODELS = 3;
 const MAX_MODEL_ID_LENGTH = 80;
 
@@ -40,7 +42,7 @@ export function buildRequest(prompt, config) {
 /** A line's `model` value, safe and short enough to show in a warning. */
 function showModel(value) {
   if (typeof value !== 'string') return 'a non-string value';
-  return value.length > MAX_MODEL_ID_LENGTH ? `${value.slice(0, MAX_MODEL_ID_LENGTH)}…` : value;
+  return printable(value, MAX_MODEL_ID_LENGTH);
 }
 
 const plural = (n, one, many) => (n === 1 ? one : many);
