@@ -190,5 +190,5 @@ export async function loadPrompts(path, { systemPrompt = null } = {}) {
  * (which editors add automatically) are removed; nothing else is changed.
  */
 export async function readSystemPrompt(path) {
-  return (await readFile(path, 'utf8')).replace(/^﻿/, '').replace(/\r?\n$/, '');
+  return (await readFile(path, 'utf8')).replace(/^\uFEFF/, '').replace(/\r?\n$/, '');
 }
