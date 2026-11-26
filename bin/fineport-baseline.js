@@ -15,6 +15,7 @@ import { openStore, REMOVED } from '../src/answers-store.js';
 import { buildRecord } from '../src/record.js';
 import { runAll } from '../src/runner.js';
 import { createProgress } from '../src/progress.js';
+import { EXIT } from '../src/exit-codes.js';
 
 // All human output goes to stderr; stdout is only for --help and --version.
 // Prompts are referred to by counts only, never by text (FIN-5 conventions).
@@ -22,8 +23,7 @@ const say = (text) => process.stderr.write(`${text}\n`);
 const warn = (w) => say(`Warning: ${w}`);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// Exit codes: 0 every prompt has an ok answer; 2 usage error, refused resume,
-// fatal API error or some prompts failed; 130 stopped with Ctrl-C.
+// Exit codes: see src/exit-codes.js (FIN-18).
 async function main() {
   const result = parseConfig(process.argv.slice(2), process.env);
   if (!result.ok) {
@@ -32,11 +32,11 @@ async function main() {
   }
   if (result.action === 'help') {
     process.stdout.write(HELP);
-    return 0;
+    return EXIT.OK;
   }
   if (result.action === 'version') {
     process.stdout.write(`${VERSION}\n`);
-    return 0;
+    return EXIT.OK;
   }
   const { config, warnings } = result;
   warnings.forEach(warn);
@@ -54,7 +54,7 @@ async function main() {
   } catch (e) {
     if (!(e instanceof PromptsFileError)) throw e;
     say(e.message);
-    return 2;
+    return EXIT.STOPPED;
   }
   loaded.warnings.forEach(warn);
   const { prompts } = loaded;
@@ -78,7 +78,7 @@ async function main() {
   } catch (e) {
     if (!(e instanceof FatalApiError)) throw e;
     say(e.message);
-    return 2;
+    return EXIT.STOPPED;
   }
 
   // Resume checks (BASE-0001), before anything is written or sent.
@@ -105,7 +105,7 @@ async function main() {
   } catch (e) {
     if (!(e instanceof ResumeError)) throw e;
     say(e.message);
-    return 2;
+    return EXIT.STOPPED;
   }
 
   const todo = requests.filter(({ prompt }) => !store.shouldSkip(prompt));
@@ -117,7 +117,7 @@ async function main() {
   // run repairs a half-written last line, BASE-0006).
   const controller = new AbortController();
   const onSigint = () => {
-    if (controller.signal.aborted) process.exit(130);
+    if (controller.signal.aborted) process.exit(EXIT.INTERRUPTED);
     say('\nStopping: waiting for requests already sent. Press Ctrl-C again to quit now.');
     controller.abort();
   };
@@ -174,19 +174,19 @@ async function main() {
     if (!(failure instanceof FatalApiError)) throw failure;
     say(failure.message);
     say(`Answers received so far are saved in ${label}. Fix the problem and run the same command again to continue.`);
-    return 2;
+    return EXIT.STOPPED;
   }
   const missing = prompts.length - final.ok - final.failed;
   say(`Answers: ${final.ok} ok, ${final.failed} failed${missing > 0 ? `, ${missing} not sent yet` : ''}. Saved in ${label}.`);
   if (summary.interrupted) {
     say('Stopped. Run the same command again to continue.');
-    return 130;
+    return EXIT.INTERRUPTED;
   }
   if (final.failed > 0) {
     say('Run the same command again to retry the failed prompts.');
-    return 2;
+    return EXIT.SOME_FAILED;
   }
-  return 0;
+  return EXIT.OK;
 }
 
 process.exitCode = await main();

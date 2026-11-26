@@ -199,20 +199,28 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
         // `line` is where the prompt is in the current file.
         kept.push(record.line === p.line ? record : { ...record, line: p.line });
       }
-      const gone = new Map(removed);
+      // The write order matters (BASE-0006): at every moment, each record
+      // must be in at least one of the two files, so a crash between writes
+      // can only duplicate a record (answers.jsonl wins), never lose one.
+      // 1. The side file gains the moved records and keeps the ones being
+      //    restored, which still exist nowhere else.
+      // 2. answers.jsonl is rewritten.
+      // 3. Only then do restored records leave the side file.
+      const toLines = (records) => records.map((r) => `${JSON.stringify(r)}\n`).join('');
+      const widened = new Map(removed);
       let moved = 0;
       for (const [id, record] of latest) {
         if (ids.has(id)) continue;
-        gone.set(id, record);
+        widened.set(id, record);
         moved++;
       }
-      for (const id of ids) gone.delete(id);
+      const gone = new Map([...widened].filter(([id]) => !ids.has(id)));
 
-      await writeAtomic(answersPath, kept.map((r) => `${JSON.stringify(r)}\n`).join(''));
-      if (gone.size > 0) {
-        await writeAtomic(removedPath, [...gone.values()].map((r) => `${JSON.stringify(r)}\n`).join(''));
-      } else if (removedBuffer !== null) {
-        await unlink(removedPath).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+      if (moved > 0) await writeAtomic(removedPath, toLines([...widened.values()]));
+      await writeAtomic(answersPath, toLines(kept));
+      if (gone.size !== widened.size) {
+        if (gone.size > 0) await writeAtomic(removedPath, toLines([...gone.values()]));
+        else await unlink(removedPath).catch((e) => { if (e.code !== 'ENOENT') throw e; });
       }
       await syncDir(outDir);
 

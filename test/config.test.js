@@ -288,9 +288,9 @@ test('bin: errors go to stderr with exit 2, stdout stays empty', () => {
   assert.match(noKey.stderr, /^OPENAI_API_KEY isn't set/);
 });
 
-test('bin: valid options print warnings to stderr; a prompt that fails exits 2', () => {
+test('bin: valid options print warnings to stderr; a prompt that fails exits 1', () => {
   const r = run(BASE, { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: 'https://proxy.example.com/v1' });
-  assert.equal(r.status, 2);
+  assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /^Warning: OPENAI_BASE_URL is set but ignored/);
   assert.match(r.stderr, /Read 1 prompt\.\n/);
@@ -305,7 +305,7 @@ test('bin: request warnings (stream, a different model) are printed once each, w
     { id: 'b', model: 'ft:gpt-4o-mini:acme::old', stream: true, messages: [{ role: 'user', content: 'SECRET-TWO' }] },
   ].map((l) => JSON.stringify(l)).join('\n'));
   const r = run(['--model', MODEL, '--prompts', path], { OPENAI_API_KEY: KEY });
-  assert.equal(r.status, 2);
+  assert.equal(r.status, 1);
   assert.match(r.stderr, new RegExp(`Warning: 2 prompts set "model" to something else \\(ft:gpt-4o-mini:acme::old\\); --model ${MODEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is used for all of them\\.`));
   assert.equal(r.stderr.match(/"stream": true/g).length, 1);
   assert.ok(!r.stderr.includes('SECRET'));

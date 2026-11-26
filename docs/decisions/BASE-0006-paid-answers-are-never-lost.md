@@ -21,6 +21,8 @@ superseded_by:
 1. **Repair the tail before appending.** When the store opens and `answers.jsonl` doesn't end with `\n`: if the last line is a complete record that only lacks its newline, the newline is added and the record is kept. Otherwise the partial line is cut off, with a warning that gives its line number (never its content), and that prompt is sent again.
 2. **Move, don't delete.** At compaction, records whose `id` isn't in the current prompts file move to `answers.removed.jsonl`, with a warning giving the count. The file is read back on every run: a prompt that comes back is restored to `answers.jsonl` without being sent again. It's rewritten at compaction with one record per `id`, using the same temp-file, fsync and rename as `answers.jsonl`, and removed when empty. When an `id` is in both files, `answers.jsonl` wins. It's a side file outside the v1 format contract (FORMAT.md, "Output folder").
 
+   **Write order at compaction:** every record must be in at least one file at every moment. So (a) the side file is written first, gaining the moved records and keeping the ones being restored; (b) `answers.jsonl` is rewritten; (c) only then do restored records leave the side file. A crash between any two steps can only leave a record in both files, never in neither.
+
 Also, saved answers whose `request.model` differs from `--model` stop the run with exit 2 before anything is changed. This works even when `manifest.json` is missing, for example after a crash before it was written.
 
 ## Alternatives considered
@@ -35,7 +37,7 @@ Also, saved answers whose `request.model` differs from `--model` stop the run wi
 
 - Deleting a prompt line never costs money to undo.
 - A run can print a "moved" or "restored" message after compaction.
-- Two files are rewritten at compaction. A crash between the two renames can leave an `id` in both files, which is harmless because `answers.jsonl` wins.
+- Up to three writes at compaction. A crash between them can leave an `id` in both files, which is harmless because `answers.jsonl` wins. test/answers-store.test.js forces a failure at the first and second writes and checks nothing is lost; a failure at the third only leaves a duplicate.
 
 ## Assumptions
 
@@ -53,3 +55,5 @@ Also, saved answers whose `request.model` differs from `--model` stop the run wi
 - FORMAT.md, "Output folder" and "answers.jsonl"
 
 ## Revisions
+
+- 2026-11-26: write order at compaction spelled out (side file first, restored records removed last), from the PR #15 review.

@@ -341,7 +341,7 @@ test('bin: --system text is used, and its trailing newline is not sent', () => {
   const system = join(dir, 'sys.txt');
   writeFileSync(system, 'Be terse.\n');
   const r = run(['--model', 'ft:x', '--prompts', file(jsonl({ prompt: 'hi' })), '--system', system]);
-  assert.equal(r.status, 2, 'the one prompt fails offline');
+  assert.equal(r.status, 1, 'the one prompt fails offline');
   assert.match(r.stderr, /Read 1 prompt\./);
   assert.ok(!r.stderr.includes('Warning: No --system'), r.stderr);
 });

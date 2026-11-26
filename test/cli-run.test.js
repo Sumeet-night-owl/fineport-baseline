@@ -71,7 +71,7 @@ test('3 prompts fail with 400, then a re-run sends only those 3; one ok record p
 
   const first = await mockFor(t, { badRequestMarker: 'BAD' });
   const r1 = await runCli(baseArgs(prompts, out), { mock: first });
-  assert.equal(r1.status, 2, r1.stderr);
+  assert.equal(r1.status, 1, 'finished, some failed (FIN-18)');
   assert.match(r1.stderr, /Answers: 5 ok, 3 failed\. Saved in /);
   assert.match(r1.stderr, /Run the same command again to retry the failed prompts\./);
   assert.equal(chatCount(first), 8);
@@ -285,4 +285,15 @@ test('Ctrl-C mid-run: exit 130, answers received are on disk, every line valid',
   assert.equal(r2.status, 0, r2.stderr);
   assert.equal(chatCount(resumed), 30 - saved.length, 'resume sends only the rest');
   assert.equal(answers(out).length, 30);
+});
+
+test('exit codes (FIN-18): 0 all ok, 1 some failed, 2 stopped, 130 Ctrl-C (tested above)', async (t) => {
+  const { EXIT } = await import('../src/exit-codes.js');
+  assert.deepEqual({ ...EXIT }, { OK: 0, SOME_FAILED: 1, STOPPED: 2, INTERRUPTED: 130 });
+  const dir = fresh();
+  const prompts = writePrompts(dir, [{ id: 'a', messages: [{ role: 'user', content: 'fine' }] }, { id: 'b', messages: [{ role: 'user', content: 'BAD' }] }]);
+  assert.equal((await runCli(baseArgs(prompts, join(dir, 'ok')), { mock: await mockFor(t) })).status, EXIT.OK);
+  assert.equal((await runCli(baseArgs(prompts, join(dir, 'some')), { mock: await mockFor(t, { badRequestMarker: 'BAD' }) })).status, EXIT.SOME_FAILED);
+  assert.equal((await runCli(baseArgs(prompts, join(dir, 'quota')), { mock: await mockFor(t, { insufficientQuota: true }) })).status, EXIT.STOPPED);
+  assert.equal((await runCli(baseArgs(prompts, join(dir, 'key')), { mock: await mockFor(t, { unauthorized: true }) })).status, EXIT.STOPPED);
 });

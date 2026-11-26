@@ -221,3 +221,61 @@ test('saved answers from another model stop the store before anything changes', 
     assert.ok(!existsSync(join(dir, '.gitignore')), 'nothing written');
   }
 });
+
+// ---------- a crash during compaction never loses a record (BASE-0006) ----------
+// A folder where the temporary file should go makes that one write fail,
+// like a crash at that point.
+
+const ids = (path) => (existsSync(path) ? readLines(path).map((r) => r.id).sort() : []);
+
+test('moving: a failure writing answers.jsonl (the second write) leaves the moved records in both files', async () => {
+  const dir = freshDir();
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(join(dir, ANSWERS), jsonl(record('a', 1), record('b', 2), record('c', 3)));
+  const { store } = await open(dir, [prompt('b', 1)]);
+  mkdirSync(join(dir, `${ANSWERS}.tmp`));
+  await assert.rejects(store.compact());
+  assert.deepEqual(ids(join(dir, REMOVED)), ['a', 'c'], 'already in the side file');
+  assert.deepEqual(ids(join(dir, ANSWERS)), ['a', 'b', 'c'], 'and still in answers.jsonl');
+
+  rmSync(join(dir, `${ANSWERS}.tmp`), { recursive: true });
+  const again = await open(dir, [prompt('b', 1)]);
+  assert.deepEqual(await again.store.compact(), { ok: 1, failed: 0, moved: 2, restored: 0 });
+  assert.deepEqual(ids(join(dir, ANSWERS)), ['b']);
+  assert.deepEqual(ids(join(dir, REMOVED)), ['a', 'c']);
+});
+
+test('moving: a failure writing the side file (the first write) leaves answers.jsonl untouched', async () => {
+  const dir = freshDir();
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(join(dir, ANSWERS), jsonl(record('a', 1), record('b', 2)));
+  const { store } = await open(dir, [prompt('b', 1)]);
+  mkdirSync(join(dir, `${REMOVED}.tmp`));
+  await assert.rejects(store.compact());
+  assert.deepEqual(ids(join(dir, ANSWERS)), ['a', 'b']);
+  assert.deepEqual(ids(join(dir, REMOVED)), []);
+});
+
+test('restoring: a failure writing answers.jsonl leaves the restored record in the side file', async () => {
+  const dir = freshDir();
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(join(dir, ANSWERS), jsonl(record('b', 1)));
+  writeFileSync(join(dir, REMOVED), jsonl(record('a', 7), record('c', 8)));
+  const { store } = await open(dir, [prompt('a', 1), prompt('b', 2)]);
+  mkdirSync(join(dir, `${ANSWERS}.tmp`));
+  await assert.rejects(store.compact());
+  assert.deepEqual(ids(join(dir, REMOVED)), ['a', 'c'], 'a is still only here, and kept');
+  assert.deepEqual(ids(join(dir, ANSWERS)), ['b']);
+});
+
+test('moving and restoring at once: a failure on the answers.jsonl write loses nothing', async () => {
+  const dir = freshDir();
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(join(dir, ANSWERS), jsonl(record('b', 1), record('d', 2)));
+  writeFileSync(join(dir, REMOVED), jsonl(record('a', 7)));
+  const { store } = await open(dir, [prompt('a', 1), prompt('b', 2)]);
+  mkdirSync(join(dir, `${ANSWERS}.tmp`));
+  await assert.rejects(store.compact());
+  const everywhere = new Set([...ids(join(dir, ANSWERS)), ...ids(join(dir, REMOVED))]);
+  assert.deepEqual([...everywhere].sort(), ['a', 'b', 'd']);
+});
