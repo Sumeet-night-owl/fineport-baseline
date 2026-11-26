@@ -4,3 +4,4 @@ Rules that are easy to break and expensive to get wrong. Read this before changi
 
 - Any value from the prompts file shown in a terminal message (ids, roles, model ids) goes through `printable()` in src/printable.js, so control characters in a file can't rewrite the terminal. Never show prompt text at all.
 - Write invisible or control characters in source as `\u` escapes, never literally. Editing tools can turn a typed `\u200b` into the real character; test/printable.test.js scans every tracked file and fails if one gets in.
+- manifest.json is written only once a run has started (after the resume checks and openStore), never on a refused or invalid run: it must keep describing the runs that really happened. test/manifest.test.js checks it byte for byte.

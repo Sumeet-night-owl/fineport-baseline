@@ -243,7 +243,11 @@ Each line has the same shape as an answer record, with these differences:
 
 ## manifest.json
 
-Written at the end of every run, including interrupted runs and runs stopped by a fatal error. A resumed run updates it and appends to `runs`. Pretty-printed with 2-space indentation. It never contains the API key. Every v1.0 field below is always present; fields that don't apply are `null`.
+Written twice per run: once when the run starts, and again when it ends, including runs interrupted with Ctrl-C and runs stopped by a fatal error. A resumed run updates it and appends to `runs`. Pretty-printed with 2-space indentation, written atomically (temporary file, then rename). It never contains the API key. Every v1.0 field below is always present; fields that don't apply are `null`.
+
+- **Never written when nothing ran.** Bad input, a missing key or a refused resume stop before the run starts, and leave an existing `manifest.json` untouched, so it keeps describing the runs that really happened.
+- **In progress:** while a run is going, top-level `finished_at` and that run's `runs[].finished_at` are `null`. If they're still `null` when no run is going, that run never finished (a hard crash, for example the process was killed). While in progress, `answers_file` and `counts` describe the folder as it was when the run started; `fine_tune` and `repeat` are `null` until those steps have run.
+- **Checksums detect changes to the files after the run.** They aren't proof against deliberate edits: anyone who edits a file can recompute its checksum.
 
 <!-- fields:manifest -->
 | Field | Type | Notes |
@@ -271,16 +275,16 @@ Written at the end of every run, including interrupted runs and runs stopped by 
 | `settings.system_prompt_sha256` | string or null | SHA-256 of the `--system` file's raw bytes (before the BOM and final newline are removed), or `null` if no `--system` was given. Resume refuses a change. |
 | `prompts_file` | object | |
 | `prompts_file.path` | string | `--prompts` path as given. Not made absolute, so home-directory names don't leak. |
-| `prompts_file.sha256` | string | SHA-256 of the prompts file. |
+| `prompts_file.sha256` | string | SHA-256 of the prompts file's raw bytes. |
 | `prompts_file.lines` | integer ≥ 0 | Number of lines in the file, blank lines included. |
 | `answers_file` | object | |
-| `answers_file.sha256` | string | SHA-256 of `answers.jsonl` after compaction. Lets anyone check the answers weren't edited afterwards. |
+| `answers_file.sha256` | string | SHA-256 of `answers.jsonl` after compaction. Detects changes to the file after the run (not proof against deliberate edits). Covers `answers.jsonl` only, not `answers.removed.jsonl`. |
 | `answers_file.records` | integer ≥ 0 | Number of records in `answers.jsonl`. |
 | `counts` | object | |
 | `counts.ok` | integer ≥ 0 | `ok` records in the final `answers.jsonl`. |
 | `counts.failed` | integer ≥ 0 | `failed` records in the final `answers.jsonl`. |
 | `counts.skipped_resumed` | integer ≥ 0 | Prompts the latest run skipped because they already had a matching `ok` record. |
-| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` when `--skip-files` was used. |
+| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` when `--skip-files` was used, or when the lookup hasn't run (yet). |
 | `fine_tune.job_found` | boolean | Whether the job that created `model` was found. |
 | `fine_tune.job_id` | string or null | The job's id, if found. |
 | `fine_tune.pages_scanned` | integer ≥ 0 | Pages of `GET /fine_tuning/jobs` read while looking. |
@@ -297,7 +301,7 @@ Written at the end of every run, including interrupted runs and runs stopped by 
 | `fine_tune.files[].saved_as` | string or null | Path relative to the output folder, if saved. |
 | `fine_tune.files[].bytes` | integer or null | Size of the saved file. |
 | `fine_tune.files[].reason` | string or null | Why it wasn't saved. |
-| `repeat` | object or null | Repeat-sample summary. `null` when `settings.repeat` is `0` or no prompt was `ok`. |
+| `repeat` | object or null | Repeat-sample summary. `null` when `settings.repeat` is `0`, no prompt was `ok`, or the sample hasn't run (yet). |
 | `repeat.requested` | integer ≥ 0 | `min(settings.repeat, ok prompts)`. |
 | `repeat.sent` | integer ≥ 0 | Repeats sent (including ones from earlier runs). |
 | `repeat.ok` | integer ≥ 0 | Repeats with `status: "ok"`. |
@@ -305,10 +309,10 @@ Written at the end of every run, including interrupted runs and runs stopped by 
 | `repeat.seed` | integer | Seed of the shuffle that picked the sample, so it can be reproduced. Reused on resume. |
 | `repeat.stopped_reason` | string or null | Why the sample stopped early (for example `insufficient_quota`), or `null`. |
 | `started_at` | string | Start of the first run. ISO-8601 UTC. |
-| `finished_at` | string | End of the latest run. ISO-8601 UTC. |
+| `finished_at` | string or null | End of the latest run. ISO-8601 UTC. `null` while a run is in progress, or if it never finished. |
 | `runs` | array | One entry per invocation, oldest first. |
 | `runs[].started_at` | string | |
-| `runs[].finished_at` | string | |
+| `runs[].finished_at` | string or null | `null` while this run is in progress, or if it never finished (a hard crash). |
 | `runs[].interrupted` | boolean | `true` if the run was stopped with Ctrl-C. |
 | `runs[].stopped_reason` | string or null | Why a fatal error stopped the run (for example `insufficient_quota`), or `null`. |
 | `runs[].counts` | object | What this invocation did. |

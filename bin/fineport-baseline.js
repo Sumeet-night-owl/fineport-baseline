@@ -8,10 +8,11 @@ import { loadPrompts, readSystemPrompt, PromptsFileError } from '../src/prompts.
 import { buildRequests } from '../src/request.js';
 import { createClient } from '../src/openai-client.js';
 import { FatalApiError } from '../src/errors.js';
-import { readManifest } from '../src/manifest.js';
+import { readManifest, buildManifest, writeManifest } from '../src/manifest.js';
 import { checkResume, ResumeError } from '../src/resume.js';
-import { sha256File } from '../src/checksum.js';
-import { openStore, REMOVED } from '../src/answers-store.js';
+import { fileStats } from '../src/checksum.js';
+import { openStore, ANSWERS, REMOVED } from '../src/answers-store.js';
+import { join } from 'node:path';
 import { buildRecord } from '../src/record.js';
 import { runAll } from '../src/runner.js';
 import { createProgress } from '../src/progress.js';
@@ -83,9 +84,11 @@ async function main() {
 
   // Resume checks (BASE-0001), before anything is written or sent.
   const label = config.outDir;
+  const promptsFile = await fileStats(config.promptsPath);
+  let manifest;
   let store;
   try {
-    const manifest = await readManifest(config.outDir, label);
+    manifest = await readManifest(config.outDir, label);
     if (manifest !== null) {
       const refusal = checkResume(manifest, {
         model: config.model,
@@ -97,7 +100,7 @@ async function main() {
       }, label);
       if (refusal) throw new ResumeError(refusal);
       const previous = manifest.prompts_file?.sha256;
-      if (typeof previous === 'string' && previous !== await sha256File(config.promptsPath)) {
+      if (typeof previous === 'string' && previous !== promptsFile.sha256) {
         warn('The prompts file changed since the last run. Unchanged prompts are kept; changed ones are sent again.');
       }
     }
@@ -111,6 +114,19 @@ async function main() {
   const todo = requests.filter(({ prompt }) => !store.shouldSkip(prompt));
   const skipped = requests.length - todo.length;
   if (skipped > 0) say(`${plural(skipped, 'prompt')} already answered in ${label}; sending the other ${todo.length}.`);
+
+  // The run has started: from here on manifest.json describes it, first as
+  // in progress (finished_at null), then finished. Never earlier, so a
+  // refused or invalid run leaves an existing manifest untouched.
+  const run = { started_at: new Date().toISOString(), finished_at: null, interrupted: false, stopped_reason: null, counts: { ok: 0, failed: 0, skipped_resumed: skipped } };
+  const saveManifest = async (totals) => {
+    const answers = await fileStats(join(config.outDir, ANSWERS));
+    await writeManifest(config.outDir, buildManifest({
+      previous: manifest, config, systemPromptSha256, promptsFile, totals, run,
+      answersFile: { sha256: answers.sha256, records: answers.nonBlankLines },
+    }));
+  };
+  await saveManifest(store.counts());
 
   // Ctrl-C: stop starting prompts and let requests already sent finish. A
   // second Ctrl-C quits at once (answers already written are kept; the next
@@ -165,6 +181,16 @@ async function main() {
   }
 
   const final = await store.compact();
+  run.finished_at = new Date().toISOString();
+  run.interrupted = Boolean(summary?.interrupted);
+  run.counts.ok = stats.ok;
+  run.counts.failed = stats.failed;
+  if (failure) {
+    run.stopped_reason = failure instanceof FatalApiError
+      ? (failure.error?.code ?? failure.error?.type ?? 'fatal_error')
+      : 'internal_error';
+  }
+  await saveManifest(final);
   if (final.moved > 0) {
     warn(`${plural(final.moved, 'answer')} for prompts no longer in the prompts file ${final.moved === 1 ? 'was' : 'were'} moved to ${REMOVED} (kept, not deleted).`);
   }
