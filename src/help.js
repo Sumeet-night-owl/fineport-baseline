@@ -21,7 +21,7 @@ Options:
   --timeout <sec>         per-request timeout, 5-600 (default 60)
   --skip-files            don't look up the fine-tuning job or download its files
   --repeat <n>            re-send n random answered prompts to measure how often
-                          the model disagrees with itself, 0-500 (default 20, 0 = off)
+                          the model disagrees with itself, 0-500 (default 100, 0 = off)
   --max-wait <sec>        longest retry wait OpenAI may ask for, 0-3600 (default 300)
   -h, --help              show this help
   -v, --version           show the version

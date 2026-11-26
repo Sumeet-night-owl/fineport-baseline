@@ -131,7 +131,7 @@ export function parseConfig(argv, env) {
       maxRetries: integer('max-retries', values['max-retries'], 6, 0, 20),
       timeoutMs: integer('timeout', values.timeout, 60, 5, 600) * 1000,
       skipFiles: values['skip-files'] === true,
-      repeat: integer('repeat', values.repeat, 20, 0, 500),
+      repeat: integer('repeat', values.repeat, 100, 0, 500), // 100: BASE-0007
       maxWaitMs: integer('max-wait', values['max-wait'], 300, 0, 3600) * 1000,
       baseUrl: baseUrl(env),
       extraHeaders: {},

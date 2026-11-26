@@ -22,10 +22,11 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
  * @param {{ sha256: string, lines: number }} p.promptsFile
  * @param {{ sha256: string, records: number }} p.answersFile
  * @param {{ ok: number, failed: number }} p.totals records in answers.jsonl for the current prompts
+ * @param {object | null} [p.repeat] the repeat-sample summary (FIN-26), or null
  * @param {{ started_at: string, finished_at: string | null, interrupted: boolean, stopped_reason: string | null,
  *   counts: { ok: number, failed: number, skipped_resumed: number } }} p.run this run's entry
  */
-export function buildManifest({ previous, config, systemPromptSha256, promptsFile, answersFile, totals, run }) {
+export function buildManifest({ previous, config, systemPromptSha256, promptsFile, answersFile, totals, run, repeat = null }) {
   const earlier = Array.isArray(previous?.runs) ? previous.runs : [];
   return {
     format: FORMAT_ID,
@@ -51,10 +52,10 @@ export function buildManifest({ previous, config, systemPromptSha256, promptsFil
     prompts_file: { path: config.promptsPath, sha256: promptsFile.sha256, lines: promptsFile.lines },
     answers_file: { sha256: answersFile.sha256, records: answersFile.records },
     counts: { ok: totals.ok, failed: totals.failed, skipped_resumed: run.counts.skipped_resumed },
-    // The job lookup (FIN-16) and the repeat sample (FIN-26) aren't built
-    // yet; null is also what FORMAT.md defines before they have run.
+    // The job lookup (FIN-16) isn't built yet; null is also what FORMAT.md
+    // defines before it has run.
     fine_tune: null,
-    repeat: null,
+    repeat,
     started_at: typeof previous?.started_at === 'string' ? previous.started_at : run.started_at,
     finished_at: run.finished_at,
     runs: [...earlier, run],
