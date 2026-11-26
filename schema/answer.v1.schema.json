@@ -96,7 +96,7 @@
           "enum": ["openai", "fineport"]
         },
         "type": {
-          "description": "Raw error type. source openai: OpenAI's error.type exactly as returned (null if the body had none). source fineport: network_error, timeout or retry_wait_too_long.",
+          "description": "Raw error type. source openai: OpenAI's error.type exactly as returned (null if the body had none). source fineport: network_error, timeout, invalid_response or retry_wait_too_long (may grow within v1).",
           "type": ["string", "null"]
         },
         "status": {

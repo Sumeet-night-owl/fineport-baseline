@@ -85,8 +85,14 @@ export async function createMock(options = {}) {
     model: MOCK_MODEL, rateLimitTimes: 0, serverErrorTimes: 0, badRequestMarker: null,
     insufficientQuota: false, unauthorized: false, slowMs: 0,
     jobPage: 1, jobsPerPage: 20, noJob: false, jobsForbidden: false,
-    refuseDownloadIds: [], dropConnectionOnDownload: null, ...options,
+    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], ...options,
   };
+  // Scripted responses, served in order to matching requests before the
+  // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
+  // json?, text?, headers?, delayMs?, drop?, stall? }. drop closes the
+  // connection without a response; stall sends the headers and `text`, then
+  // never finishes the body.
+  const script = o.script.map((s) => ({ path: '/v1/chat/completions', status: 200, ...s }));
   const jobs = seedJobs(o);
   const files = seedFiles();
   const requests = [];
@@ -186,6 +192,17 @@ export async function createMock(options = {}) {
     res.end(bytes);
   }
 
+  async function serveScripted(req, res, s) {
+    if (s.delayMs) await sleep(s.delayMs);
+    if (res.destroyed) return;
+    if (s.drop) return req.socket.destroy();
+    const isJson = s.json !== undefined;
+    res.writeHead(s.status, { 'content-type': isJson ? 'application/json' : 'text/html', ...s.headers });
+    const payload = isJson ? JSON.stringify(s.json) : (s.text ?? '');
+    if (s.stall) return res.write(payload);
+    res.end(payload);
+  }
+
   async function route(req, res, url, body) {
     const { pathname } = url;
     const query = Object.fromEntries(url.searchParams);
@@ -197,6 +214,8 @@ export async function createMock(options = {}) {
       const masked = `${key.slice(0, 8)}${'*'.repeat(Math.max(0, key.length - 12))}${key.slice(-4)}`;
       return send(res, 401, err(`Incorrect API key provided: ${masked}. You can find your API key at https://platform.openai.com/account/api-keys.`, 'invalid_request_error', 'invalid_api_key'));
     }
+    const scripted = script.findIndex((s) => s.path === pathname);
+    if (scripted !== -1) return serveScripted(req, res, script.splice(scripted, 1)[0]);
     if (o.slowMs) await sleep(o.slowMs);
     let m;
     if (req.method === 'POST' && pathname === '/v1/chat/completions') return chat(res, body);

@@ -4,6 +4,8 @@ import { HELP } from '../src/help.js';
 import { parseConfig } from '../src/config.js';
 import { loadPrompts, readSystemPrompt, PromptsFileError } from '../src/prompts.js';
 import { buildRequests } from '../src/request.js';
+import { createClient } from '../src/openai-client.js';
+import { FatalApiError } from '../src/errors.js';
 
 // All human output goes to stderr; stdout is only for --help and --version.
 const warn = (w) => process.stderr.write(`Warning: ${w}\n`);
@@ -41,7 +43,26 @@ async function main() {
   const { warnings: requestWarnings } = buildRequests(loaded.prompts, config);
   requestWarnings.forEach(warn);
 
-  // Sending arrives in later tickets (FIN-10 onwards). Until then, don't
+  // The key goes straight from the environment into the client and is held
+  // only there. The host guard runs here, before anything is sent.
+  let client;
+  try {
+    client = createClient({
+      baseUrl: config.baseUrl,
+      apiKey: process.env.OPENAI_API_KEY.trim(),
+      headers: config.extraHeaders,
+      timeoutMs: config.timeoutMs,
+      maxRetries: config.maxRetries,
+      maxWaitMs: config.maxWaitMs,
+    });
+  } catch (e) {
+    if (!(e instanceof FatalApiError)) throw e;
+    process.stderr.write(`${e.message}\n`);
+    return 2;
+  }
+  void client; // used by the runner (FIN-12)
+
+  // Sending arrives with the runner (FIN-12). Until then, don't
   // pretend a run succeeded.
   process.stderr.write("Options and prompts are valid, but recording isn't built yet.\n");
   return 1;
