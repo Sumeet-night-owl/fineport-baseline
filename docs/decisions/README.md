@@ -16,5 +16,6 @@ Open and needs-review rows are listed first.
 | [BASE-0002](BASE-0002-no-token-limit-flag-in-v1.md) | No token-limit flag in v1; each prompt line's own limit is sent unchanged | accepted | cli | 2026-11-24 |
 | [BASE-0003](BASE-0003-system-file-bom-and-final-newline-removed.md) | The --system file is sent with a BOM and one final newline removed | accepted | cli | 2026-11-25 |
 | [BASE-0004](BASE-0004-which-api-errors-stop-the-run.md) | Which API errors stop the run, which are retried, and which fail one prompt | accepted | openai | 2026-11-25 |
+| [BASE-0005](BASE-0005-stopping-a-run-and-shared-rate-limit-pause.md) | Stopping a run abandons prompts waiting to retry without a record; a server wait pauses all requests to that endpoint | accepted | recorder | 2026-11-25 |
 
 Dates are when the decision was made (from the code or commit), not when the record was written.

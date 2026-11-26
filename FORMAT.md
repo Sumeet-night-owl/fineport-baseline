@@ -44,7 +44,7 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 ## answers.jsonl
 
 - UTF-8, one JSON object per line, each line ending with `\n`.
-- One record per prompt, ordered by `line`. While a run is in progress the file may hold several records for the same `id`. At the end of every run (including interrupted ones) it's compacted to the latest record per `id`. Readers that open a file mid-run should keep the last record per `id`.
+- At most one record per prompt after compaction, ordered by `line`. A prompt has no record until a run finishes it: one not reached before Ctrl-C or a fatal error, or one that was waiting to retry when the run stopped (see BASE-0005), has none, and the next run sends it. While a run is in progress the file may hold several records for the same `id`. At the end of every run (including interrupted ones) it's compacted to the latest record per `id`. Readers that open a file mid-run should keep the last record per `id`.
 - A truncated last line can only come from a crash mid-write. Readers should skip it.
 - Every v1.0 field below is always present. Fields that don't apply are `null`, never missing. Fields added later in v1 are optional and marked as such (see [Compatibility rules](#compatibility-rules)).
 

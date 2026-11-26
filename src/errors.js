@@ -28,3 +28,15 @@ export function redact(text, secrets = []) {
   for (const s of secrets) if (s) out = out.split(s).join('sk-***');
   return out.replace(KEY_PATTERN, 'sk-***');
 }
+
+/**
+ * A request gave up while waiting to retry, because the run is stopping
+ * (fatal error elsewhere, or Ctrl-C). Nothing went wrong with the prompt
+ * itself, so no record is written and a later run sends it again.
+ */
+export class AbortedError extends Error {
+  constructor() {
+    super('Stopped while waiting to retry.');
+    this.name = 'AbortedError';
+  }
+}
