@@ -149,9 +149,12 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
   }
 
   /** Throw if this error should stop the whole run (BASE-0004). */
-  function checkFatal(error, { fatalStatuses, model }) {
+  function checkFatal(error, { fatalStatuses, model, authFatal }) {
     const { status } = error;
-    if (status === 401) {
+    // 401 stops the run, except where the caller says otherwise: a restricted
+    // key may be allowed to call chat but not to read fine-tuning jobs or
+    // files, and OpenAI answers that with 401 "Missing scopes" (FIN-16).
+    if (status === 401 && authFatal) {
       throw new FatalApiError('Your OpenAI key was rejected (401). Check OPENAI_API_KEY and run again.', error);
     }
     if (error.type === 'insufficient_quota' || BILLING.has(error.code)) {
@@ -231,7 +234,7 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
    *   attempts: number, latencyMs: number | null, error: object | null }>}
    * @throws {FatalApiError}
    */
-  async function request(method, path, { body, stream = false, fatalStatuses = [], model, signal, onRetry } = {}) {
+  async function request(method, path, { body, stream = false, fatalStatuses = [], authFatal = true, model, signal, onRetry } = {}) {
     const url = `${root}${path}`;
     const group = endpointGroup(path);
     for (let n = 0; ; n++) {
@@ -255,7 +258,7 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
         }
       } else {
         error = openaiError(r.res.status, r.json);
-        checkFatal(error, { fatalStatuses, model });
+        checkFatal(error, { fatalStatuses, model, authFatal });
         const responseBody = isObject(r.json) ? r.json : null;
         if (!RETRY.has(r.res.status)) return failed(error, { body: responseBody, latencyMs: r.latencyMs });
         wait = serverWaitMs(r.res.headers, now());
@@ -293,12 +296,13 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
      */
     chat: (body, { signal, onRetry } = {}) => request('POST', '/chat/completions', { body, fatalStatuses: [403], model: body?.model, signal, onRetry }),
     /** GET a JSON resource. 403 is a normal failure unless listed in fatalStatuses. */
-    getJson: (path, { fatalStatuses = [], signal, onRetry } = {}) => request('GET', path, { fatalStatuses, signal, onRetry }),
+    // `authFatal: false` makes a 401 a normal failure (chat always keeps it fatal).
+    getJson: (path, { fatalStatuses = [], authFatal = true, signal, onRetry } = {}) => request('GET', path, { fatalStatuses, authFatal, signal, onRetry }),
     /**
      * GET a download as a stream. Retried like getJson until the headers
      * arrive; once the body has started there are no retries, and a stall
      * longer than the timeout makes reading the stream fail.
      */
-    getStream: (path, { fatalStatuses = [], signal, onRetry } = {}) => request('GET', path, { stream: true, fatalStatuses, signal, onRetry }),
+    getStream: (path, { fatalStatuses = [], authFatal = true, signal, onRetry } = {}) => request('GET', path, { stream: true, fatalStatuses, authFatal, signal, onRetry }),
   };
 }

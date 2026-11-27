@@ -121,7 +121,7 @@
       }
     },
     "fine_tune": {
-      "description": "Fine-tuning job lookup and file downloads. null when --skip-files was used, or when the lookup has not run (yet).",
+      "description": "Fine-tuning job lookup and file downloads. null until a lookup has run in this folder; a later --skip-files run, or one that stops before or during the lookup, keeps the earlier result.",
       "type": ["object", "null"],
       "additionalProperties": true,
       "required": ["job_found", "job_id", "pages_scanned", "error", "files"],

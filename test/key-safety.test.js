@@ -341,3 +341,17 @@ test('the checks catch the key base64-, base64url- or hex-encoded, wherever it s
   // And no false alarm on the key's harmless neighbours.
   assert.doesNotThrow(() => assertNoLeaks('clean', { stdout: Buffer.from('sk-***').toString('base64'), stderr: 'sk-*** redacted' }, fresh(), [], { expectFiles: false }));
 });
+
+test('the fine-tuning lookup (FIN-16): 401 and 403 that echo the key, then a files list', async (t) => {
+  const dir = fresh();
+  const p = writePrompts(dir);
+  const echo = (status) => ({ path: '/v1/fine_tuning/jobs', status, json: { error: { message: `Key ${KEY} is missing scopes: api.fine_tuning.jobs.read`, type: 'invalid_request_error', param: null, code: 'missing_scope' } } });
+  for (const [name, options] of [['401', { script: [echo(401)] }], ['403', { script: [echo(403)] }], ['not found', { noJob: true }]]) {
+    const out = join(dir, `out-${name.replace(/\s/g, '-')}`);
+    const mock = await mockFor(t, options);
+    const r = await run([...baseArgs(p, out).slice(0, -2), '--repeat', '0'], { mock });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.ok(mock.requests.some((q) => q.path.startsWith('/v1/fine_tuning')), `${name}: the lookup ran`);
+    assertNoLeaks(`lookup ${name}`, r, out, [mock]);
+  }
+});

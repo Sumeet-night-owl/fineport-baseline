@@ -37,7 +37,7 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 └── training-files/             # downloaded training / validation / result files
 ```
 
-- `fine-tune-job.json`, `fine-tune-checkpoints.json` and `files-list.json` are the OpenAI API responses, saved unchanged and pretty-printed. This format doesn't define their contents.
+- `fine-tune-job.json`, `fine-tune-checkpoints.json` and `files-list.json` are the OpenAI API responses, saved unchanged and pretty-printed. This format doesn't define their contents. When the file list spans several pages, `files-list.json` is one list object (`{ "object": "list", "data": [...], "has_more": ... }`) with every page's `data` merged in order.
 - Files in `training-files/` are named `<kind>-<file id>-<filename>`, where `kind` is `training`, `validation` or `result` and the filename keeps only `[A-Za-z0-9._-]` (other characters become `_`, max 100 characters).
 - On POSIX systems the folder is created with mode `0700` and every file in it with mode `0600`. The folder holds production prompts and answers.
 - `.gitignore` is only written if the folder doesn't already have one.
@@ -251,7 +251,7 @@ Each line has the same shape as an answer record, with these differences:
 Written twice per run: once when the run starts, and again when it ends, including runs interrupted with Ctrl-C and runs stopped by a fatal error. A resumed run updates it and appends to `runs`. Pretty-printed with 2-space indentation, written atomically (temporary file, then rename). It never contains the API key. Every v1.0 field below is always present; fields that don't apply are `null`.
 
 - **Never written when nothing ran.** Bad input, a missing key or a refused resume stop before the run starts, and leave an existing `manifest.json` untouched, so it keeps describing the runs that really happened.
-- **In progress:** while a run is going, top-level `finished_at` and that run's `runs[].finished_at` are `null`. If they're still `null` when no run is going, that run never finished (a hard crash, for example the process was killed). While in progress, `answers_file` and `counts` describe the folder as it was when the run started; `fine_tune` and `repeat` are `null` until those steps have run.
+- **In progress:** while a run is going, top-level `finished_at` and that run's `runs[].finished_at` are `null`. If they're still `null` when no run is going, that run never finished (a hard crash, for example the process was killed). While in progress, `answers_file` and `counts` describe the folder as it was when the run started; `fine_tune` and `repeat` keep the earlier run's values (or `null`) until this run's steps have run.
 - **Checksums detect changes to the files after the run.** They aren't proof against deliberate edits: anyone who edits a file can recompute its checksum.
 
 <!-- fields:manifest -->
@@ -289,17 +289,17 @@ Written twice per run: once when the run starts, and again when it ends, includi
 | `counts.ok` | integer ≥ 0 | `ok` records in the final `answers.jsonl`. |
 | `counts.failed` | integer ≥ 0 | `failed` records in the final `answers.jsonl`. |
 | `counts.skipped_resumed` | integer ≥ 0 | Prompts the latest run skipped because they already had a matching `ok` record. |
-| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` when `--skip-files` was used, or when the lookup hasn't run (yet). |
+| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` until a lookup has run in this folder. A later run with `--skip-files`, or one that stops before or during the lookup (Ctrl-C, fatal error), keeps the earlier result; so does a lookup that fails or doesn't find the job after an earlier run found it. `settings.skip_files` records the latest run's flag. Lookup problems never change the exit code. |
 | `fine_tune.job_found` | boolean | Whether the job that created `model` was found. |
 | `fine_tune.job_id` | string or null | The job's id, if found. |
 | `fine_tune.pages_scanned` | integer ≥ 0 | Pages of `GET /fine_tuning/jobs` read while looking. |
-| `fine_tune.error` | object or null | Why the lookup failed (for example a 403), or `null`. Same shape as an answer record's `error`. |
+| `fine_tune.error` | object or null | Why the lookup failed (for example a 403, or a 401 from a restricted key that can call chat but can't read fine-tuning jobs), or `null`. Same shape as an answer record's `error`. |
 | `fine_tune.error.source` | `"openai"` or `"fineport"` | |
 | `fine_tune.error.type` | string or null | |
 | `fine_tune.error.status` | integer or null | |
 | `fine_tune.error.code` | string or null | |
 | `fine_tune.error.message` | string | |
-| `fine_tune.files` | array | Every file download attempted. Empty if the job wasn't found. |
+| `fine_tune.files` | array | Every file download attempted. Empty if the job wasn't found, and in this version (file downloads aren't recorded yet). |
 | `fine_tune.files[].id` | string | OpenAI file id. |
 | `fine_tune.files[].kind` | `"training"`, `"validation"` or `"result"` | |
 | `fine_tune.files[].status` | `"saved"`, `"refused"` or `"failed"` | `refused`: OpenAI returned a 4xx. `failed`: the download broke off. |
@@ -495,3 +495,11 @@ Request parameters, checked on **2026-11-25** against the same reference (the cr
 - `stream_options`: "Only set this when you set `stream: true`", which is why it's removed along with forcing `stream: false`.
 - The page notes that "parameter support can differ depending on the model used".
 - **Unconfirmed:** none of these pages says whether *fine-tuned* gpt-4o / gpt-4o-mini / gpt-4.1 / gpt-4.1-mini models support `logprobs`, `top_logprobs` and `seed`, or accept `max_tokens`, `max_completion_tokens` or both. FIN-25's live smoke test checks them on a base model; the first real run with a fine-tuned model is the final check.
+
+Fine-tuning job lookup, checked on **2026-11-27** against OpenAI's API reference and help center:
+
+- `GET /fine_tuning/jobs` lists the organization's jobs, newest first, with `limit` (default 20; fineport-baseline asks for 100) and `after` (the id of the last job on the previous page). The response is `{ "object": "list", "data", "has_more" }`. A job is matched on `fine_tuned_model` equal to `--model`, compared exactly. <https://developers.openai.com/api/reference/resources/fine_tuning/subresources/jobs/methods/list>
+- `GET /fine_tuning/jobs/{fine_tuning_job_id}/checkpoints` still exists and is cursor-paginated; only the first page (`limit=100`) is saved. Its parameters weren't read verbatim.
+- `GET /files` pages with `after`, and responses carry `has_more`; `limit` is marked deprecated in one version of the reference. A community report says `after` was once ignored while `has_more` stayed `true`, so paging stops when a page doesn't move forward. <https://developers.openai.com/api/reference/resources/files/methods/list>
+- Fine-tuned models and files created in a project are visible only to that project's members and organization owners (fine-tuned models in the Default project are the exception), and a project key is scoped to its project. **Unconfirmed:** whether the jobs list is filtered by project in the same way. The not-found warning suggests setting `OPENAI_PROJECT_ID` and `OPENAI_ORG_ID`. <https://help.openai.com/en/articles/8867743-assign-api-key-permissions>
+- **Restricted keys:** community reports (no official page found) show a key without a permission getting **401** with "You have insufficient permissions for this operation. Missing scopes: ...", sometimes with code `missing_scope`. So a 401 on the lookup is recorded in `fine_tune.error` and doesn't stop the run. FIN-25 checks the real status and message.

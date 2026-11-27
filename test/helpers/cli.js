@@ -52,7 +52,8 @@ export function writePrompts(dir, lines, name = 'prompts.jsonl') {
 export const promptLines = (count, prefix = 'q') => Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i + 1}`, messages: [{ role: 'user', content: `${prefix} question ${i + 1}` }] }));
 export const answers = (out) => readFileSync(join(out, 'answers.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 export const chatCount = (mock) => mock.requests.filter((r) => r.path === '/v1/chat/completions').length;
-export const sentIds = (mock, prompts) => mock.requests.map((r) => prompts.find((p) => p.messages[0].content === r.body?.messages?.[0]?.content)?.id);
+/** Ids of the prompts sent as chat requests (other requests, like the job lookup, are skipped). */
+export const sentIds = (mock, prompts) => mock.requests.filter((r) => r.path === '/v1/chat/completions').map((r) => prompts.find((p) => p.messages[0].content === r.body?.messages?.[0]?.content)?.id);
 export const baseArgs = (prompts, out) => ['--model', MOCK_MODEL, '--prompts', prompts, '--out', out, '--repeat', '0'];
 
 /** The smallest manifest readManifest and the resume checks accept. */
