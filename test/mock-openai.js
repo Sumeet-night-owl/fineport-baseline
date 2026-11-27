@@ -85,7 +85,7 @@ export async function createMock(options = {}) {
     model: MOCK_MODEL, rateLimitTimes: 0, serverErrorTimes: 0, badRequestMarker: null,
     insufficientQuota: false, unauthorized: false, slowMs: 0,
     jobPage: 1, jobsPerPage: 20, noJob: false, jobsForbidden: false,
-    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, ...options,
+    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, ...options,
   };
   // Scripted responses, served in order to matching requests before the
   // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
@@ -121,7 +121,9 @@ export async function createMock(options = {}) {
       askedTimes.set(text, times);
       label += `-v${times}`;
     }
-    const content = JSON.stringify({ label });
+    // answerMarker: a distinctive string in every answer, so tests can prove
+    // answer text never reaches the terminal (FIN-15).
+    const content = JSON.stringify(o.answerMarker ? { label, note: o.answerMarker } : { label });
     const promptTokens = JSON.stringify(body.messages).length >> 2;
     const completionTokens = content.length >> 2;
     const logprobs = body.logprobs
@@ -254,7 +256,10 @@ export async function createMock(options = {}) {
     try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
     const url = new URL(req.url, 'http://mock');
     const { authorization, ...headers } = req.headers;
-    requests.push({ at: Date.now(), method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers, hasAuth: authorization !== undefined, body });
+    // The key itself is never stored. With expectKey, authIsKey records
+    // whether the Authorization header was exactly "Bearer <expectKey>".
+    const authIsKey = o.expectKey === null ? undefined : authorization === `Bearer ${o.expectKey}`;
+    requests.push({ at: Date.now(), method: req.method, path: url.pathname, rawUrl: req.url, query: Object.fromEntries(url.searchParams), headers, hasAuth: authorization !== undefined, authIsKey, rawBody: raw, body });
     if (raw && body === null) return send(res, 400, err('We could not parse the JSON body of your request.', 'invalid_request_error'));
     route(req, res, url, body).catch((e) => send(res, 500, err(`mock crashed: ${e.message}`, 'server_error')));
   });

@@ -10,7 +10,7 @@
 import { parseArgs } from 'node:util';
 import { statSync } from 'node:fs';
 
-export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const TEST_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 // Defaults are applied here, not via parseArgs `default` (that needs Node 18.11+).
@@ -83,7 +83,7 @@ function requireFile(flag, path) {
 
 function baseUrl(env) {
   const raw = env.FINEPORT_TEST_BASE_URL;
-  if (!raw) return OPENAI_BASE_URL;
+  if (!raw) return DEFAULT_BASE_URL;
   let url;
   try { url = new URL(raw); } catch { url = null; }
   if (!url || !['http:', 'https:'].includes(url.protocol) || !TEST_HOSTS.has(url.hostname)) {
