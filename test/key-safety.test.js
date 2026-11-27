@@ -52,21 +52,54 @@ const run = (args, { mock, env = {}, onSpawn } = {}) => runCli(args, { mock, env
 const baseArgs = (p, out, more = []) => ['--model', MOCK_MODEL, '--prompts', p.path, '--system', p.system, '--out', out, '--repeat', '0', ...more];
 
 /** The three checks every scenario ends with. */
+/**
+ * The key's secret part as text, and in the encodings that would hide it:
+ * - base64 and base64url: the encoding of a substring depends on where it
+ *   starts relative to a 3-byte group, so encode SECRET from each of its
+ *   first three characters, cut to whole groups. Whatever comes before the
+ *   key (for example "user:" in a Basic auth header), one of the three
+ *   appears verbatim in the encoded output.
+ * - hex, plain and spaced (how Node prints a Buffer).
+ */
+function forbiddenForms(secret) {
+  const forms = [['text', secret]];
+  for (let k = 0; k < 3; k++) {
+    const part = secret.slice(k);
+    const bytes = Buffer.from(part.slice(0, part.length - (part.length % 3)));
+    forms.push([`base64 (from char ${k})`, bytes.toString('base64')]);
+    forms.push([`base64url (from char ${k})`, bytes.toString('base64url')]);
+  }
+  const hex = Buffer.from(secret).toString('hex');
+  forms.push(['hex', hex], ['hex, spaced', hex.match(/../g).join(' ')]);
+  return forms;
+}
+const FORBIDDEN = forbiddenForms(SECRET);
+/** The first forbidden form found in `text`, or null. */
+const leakIn = (text) => {
+  const lower = text.toLowerCase();
+  // Hex may be written in either case; base64 is case-sensitive.
+  return FORBIDDEN.find(([label, form]) => (label.startsWith('hex') ? lower.includes(form) : text.includes(form)))?.[0] ?? null;
+};
+
 function assertNoLeaks(name, r, out, usedMocks, { expectFiles = true } = {}) {
   const files = readTree(out);
   if (expectFiles) assert.ok(files.length > 0, `${name}: the output folder has files to check`);
-  for (const f of files) assert.ok(!f.content.includes(SECRET), `${name}: key found in ${f.path}`);
+  for (const f of files) {
+    const form = leakIn(f.content);
+    assert.equal(form, null, `${name}: key (${form}) found in ${f.path}`);
+  }
 
   for (const [stream, text] of [['stdout', r.stdout], ['stderr', r.stderr]]) {
-    assert.ok(!text.includes(SECRET), `${name}: key in ${stream}`);
+    const form = leakIn(text);
+    assert.equal(form, null, `${name}: key (${form}) in ${stream}`);
     for (const [kind, marker] of Object.entries(MARKERS)) assert.ok(!text.includes(marker), `${name}: ${kind} text in ${stream}`);
   }
 
   for (const mock of usedMocks) {
     for (const q of mock.requests) {
       assert.equal(q.authIsKey, true, `${name}: ${q.method} ${q.path} didn't carry the key in Authorization`);
-      const elsewhere = JSON.stringify({ url: q.rawUrl, query: q.query, headers: q.headers, body: q.rawBody });
-      assert.ok(!elsewhere.includes(SECRET), `${name}: key outside the Authorization header in ${q.method} ${q.path}`);
+      const form = leakIn(JSON.stringify({ url: q.rawUrl, query: q.query, headers: q.headers, body: q.rawBody }));
+      assert.equal(form, null, `${name}: key (${form}) outside the Authorization header in ${q.method} ${q.path}`);
     }
   }
 }
@@ -232,7 +265,7 @@ test('the checks themselves catch a leak (so a pass means something)', () => {
   const dir = fresh();
   mkdirSync(join(dir, 'nested'));
   writeFileSync(join(dir, 'nested', 'x.part'), `oops ${KEY}`);
-  assert.throws(() => assertNoLeaks('self-check', { stdout: '', stderr: '' }, dir, []), /key found in nested[/\\]x\.part/);
+  assert.throws(() => assertNoLeaks('self-check', { stdout: '', stderr: '' }, dir, []), /key \(text\) found in nested[/\\]x\.part/);
   assert.throws(() => assertNoLeaks('self-check', { stdout: '', stderr: `${MARKERS.answer}` }, fresh(), [], { expectFiles: false }), /answer text in stderr/);
   const fakeMock = { requests: [{ method: 'POST', path: '/v1/x', rawUrl: `/v1/x?key=${KEY}`, query: {}, headers: {}, rawBody: '', authIsKey: true }] };
   assert.throws(() => assertNoLeaks('self-check', { stdout: '', stderr: '' }, fresh(), [fakeMock], { expectFiles: false }), /outside the Authorization header/);
@@ -286,4 +319,25 @@ test('static: OPENAI_BASE_URL is only read to print the ignore warning, never to
   const config = readFileSync(new URL('src/config.js', root), 'utf8');
   const at = config.indexOf('if (env.OPENAI_BASE_URL) {');
   assert.match(config.slice(at, at + 300), /^if \(env\.OPENAI_BASE_URL\) \{\n\s+warnings\.push\("OPENAI_BASE_URL is set but ignored/);
+});
+
+test('the checks catch the key base64-, base64url- or hex-encoded, wherever it sits in the encoded data', () => {
+  const quiet = { stdout: '', stderr: '' };
+  // Every alignment: 0-5 characters before the key shift where it falls in a 3-byte group.
+  for (const prefix of ['', 'a', 'ab', 'abc', 'user:', 'Basic:']) {
+    const b64 = Buffer.from(`${prefix}${KEY}`).toString('base64');
+    const b64url = Buffer.from(`${prefix}${KEY}`).toString('base64url');
+    assert.throws(() => assertNoLeaks('b64', { stdout: '', stderr: `Authorization: Basic ${b64}` }, fresh(), [], { expectFiles: false }), /key \(base64 \(from char \d\)\) in stderr/, `prefix "${prefix}"`);
+    const dir = fresh();
+    writeFileSync(join(dir, 'log.txt'), `token=${b64url}`);
+    assert.throws(() => assertNoLeaks('b64url', quiet, dir, []), /key \(base64(url)? \(from char \d\)\) found in log\.txt/, `prefix "${prefix}"`);
+    const request = { method: 'POST', path: '/v1/x', rawUrl: '/v1/x', query: {}, headers: {}, rawBody: JSON.stringify({ blob: b64 }), authIsKey: true };
+    assert.throws(() => assertNoLeaks('b64 body', quiet, fresh(), [{ requests: [request] }], { expectFiles: false }), /outside the Authorization header/, `prefix "${prefix}"`);
+  }
+  const hex = Buffer.from(KEY).toString('hex');
+  const printed = `<Buffer ${hex.match(/../g).join(' ')}>`;
+  assert.throws(() => assertNoLeaks('hex', { stdout: printed, stderr: '' }, fresh(), [], { expectFiles: false }), /key \(hex, spaced\) in stdout/);
+  assert.throws(() => assertNoLeaks('HEX', { stdout: hex.toUpperCase(), stderr: '' }, fresh(), [], { expectFiles: false }), /key \(hex\) in stdout/);
+  // And no false alarm on the key's harmless neighbours.
+  assert.doesNotThrow(() => assertNoLeaks('clean', { stdout: Buffer.from('sk-***').toString('base64'), stderr: 'sk-*** redacted' }, fresh(), [], { expectFiles: false }));
 });
