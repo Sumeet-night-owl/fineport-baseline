@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseConfig, OPENAI_BASE_URL } from '../src/config.js';
+import { parseConfig, DEFAULT_BASE_URL } from '../src/config.js';
 import { HELP } from '../src/help.js';
 
 const KEY = 'sk-test-SECRET-1234567890';
@@ -62,7 +62,7 @@ test('defaults', () => {
     skipFiles: false,
     repeat: 100,
     maxWaitMs: 300_000,
-    baseUrl: OPENAI_BASE_URL,
+    baseUrl: DEFAULT_BASE_URL,
     extraHeaders: {},
   });
 });
@@ -201,7 +201,7 @@ test('the key never appears in the config, warnings or errors', () => {
 
 test('OPENAI_BASE_URL is ignored with a warning; baseUrl stays api.openai.com', () => {
   const r = parse([], { ...ENV, OPENAI_BASE_URL: 'https://proxy.example.com/v1' });
-  assert.equal(r.config.baseUrl, OPENAI_BASE_URL);
+  assert.equal(r.config.baseUrl, DEFAULT_BASE_URL);
   assert.equal(r.warnings.length, 1);
   assert.match(r.warnings[0], /^OPENAI_BASE_URL is set but ignored/);
   assert.ok(!r.warnings[0].includes('proxy.example.com'), 'warning does not echo the proxy URL');
