@@ -120,3 +120,13 @@ test('claim "talks only to OpenAI": only src/openai-client.js makes network requ
   }
   assert.deepEqual(hits, ['src/openai-client.js']);
 });
+
+test('claim "it only reads your OpenAI account": the only non-GET request is POST /chat/completions', () => {
+  const client = readFileSync(join(repo, 'src', 'openai-client.js'), 'utf8');
+  const calls = [...client.matchAll(/request\('([A-Z]+)', ([^,]+),/g)].map((m) => [m[1], m[2]]);
+  assert.ok(calls.length >= 3, 'found the client methods');
+  assert.deepEqual(calls.filter(([method]) => method !== 'GET'), [['POST', "'/chat/completions'"]]);
+  // And nothing else calls fetch with a method of its own.
+  assert.doesNotMatch(client.replace(/method,/, ''), /method:\s*['"`]/);
+});
+

@@ -12,12 +12,19 @@ Not affiliated with or endorsed by OpenAI.
 
 You need Node.js 18 or newer and your fine-tuned model's id (it starts with `ft:`).
 
-1. Set your OpenAI key in the terminal you'll run it from:
+1. Set your OpenAI key in the terminal you'll run it from. These ask for the key without showing it, and keep it out of your shell history:
 
    ```sh
-   export OPENAI_API_KEY=sk-...            # macOS / Linux
-   $env:OPENAI_API_KEY="sk-..."            # Windows PowerShell
+   # macOS / Linux: paste the key, then press Enter
+   printf 'OpenAI key: '; read -rs OPENAI_API_KEY; echo; export OPENAI_API_KEY
    ```
+
+   ```powershell
+   # Windows PowerShell
+   $env:OPENAI_API_KEY = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'OpenAI key')).Password
+   ```
+
+   `export OPENAI_API_KEY=sk-...` works too, but it can leave the key in your shell's history file.
 
 2. Put your prompts in `prompts.jsonl`, one per line (see [Preparing prompts.jsonl](#preparing-promptsjsonl)):
 
@@ -37,7 +44,7 @@ The answers are saved in `./fineport-baseline/`. If the run stops for any reason
 
 Once your fine-tune is shut down, nobody can ask it anything again. If you later move to another model, the only way to know whether the new one is as good is to compare it with what the old one actually said. This folder is that record.
 
-Think of it as a **snapshot**, not a perfectly repeatable test. OpenAI models aren't fully deterministic, even at temperature 0, so asking the same prompt twice can give two different answers. That's why the tool also re-asks a random sample of your prompts (`--repeat`, 100 by default) and records how often the model disagrees with itself. A replacement that differs from the old model about as often as the old model differed from itself is doing as well as can be measured.
+Think of it as a **snapshot**, not a perfectly repeatable test. OpenAI models aren't fully deterministic, even at temperature 0, so asking the same prompt twice can give two different answers. That's why the tool also re-asks a random sample of your prompts (`--repeat`, 100 by default) and records how often the model disagrees with itself. A replacement that differs from the old model about as often as the old model differed from itself is doing about as well as can be measured.
 
 ## Preparing prompts.jsonl
 
@@ -158,6 +165,7 @@ Problems with the job lookup or the file downloads never change the exit code: y
 ## Privacy and your key
 
 - **It runs on your machine.** Your prompts and answers go between your computer and OpenAI only. Nothing is ever sent to Fineport, or anywhere else.
+- **It only reads your OpenAI account.** Apart from sending your prompts to your model, every request it makes is a read: it never creates, changes or deletes jobs, files or models.
 - **Your key only goes to OpenAI, and is never saved.** It's sent in the `Authorization` header to api.openai.com and nowhere else: not in a file, a log, an error message or the terminal output. If an error from OpenAI happens to contain your key, it's removed before anything is saved or shown.
 - **`OPENAI_BASE_URL` is ignored.** The tool only talks to api.openai.com, so a proxy set in your shell can't receive your key, and the answers come from your real fine-tune.
 - **Nothing from your prompts or answers is printed.** The terminal only shows counts, ids and file names, so logs and screenshots of a run don't leak your data.
@@ -204,7 +212,7 @@ Each heading below is how the message starts, word for word (after `Warning:` or
 
 **Ctrl-C.** The first Ctrl-C stops sending new prompts and waits for the ones already sent (a file download stops at once). A second Ctrl-C quits immediately. Either way, everything received so far is saved: run the same command again to continue.
 
-**Windows.** Set the key with `$env:OPENAI_API_KEY="sk-..."` in PowerShell. The output folder isn't restricted to your account on Windows (see [Privacy](#privacy-and-your-key)). Everything else works the same.
+**Windows.** Set the key in PowerShell as shown in [Quick start](#quick-start). The output folder isn't restricted to your account on Windows (see [Privacy](#privacy-and-your-key)). Everything else works the same.
 
 ## Known limitations
 

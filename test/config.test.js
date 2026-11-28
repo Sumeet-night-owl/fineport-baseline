@@ -183,8 +183,9 @@ test('--out may be missing or a folder, but not a file', () => {
 test('missing or blank OPENAI_API_KEY: explains how to set it (macOS/Linux and PowerShell), exit 2', () => {
   for (const env of [{}, { OPENAI_API_KEY: '' }, { OPENAI_API_KEY: '  ' }]) {
     const msg = fails(BASE, /^OPENAI_API_KEY isn't set/, env);
-    assert.match(msg, /export OPENAI_API_KEY=sk-\.\.\./);
-    assert.match(msg, /\$env:OPENAI_API_KEY="sk-\.\.\."/);
+    assert.match(msg, /read -rs OPENAI_API_KEY; echo; export OPENAI_API_KEY/);
+    assert.match(msg, /Read-Host -AsSecureString/);
+    assert.doesNotMatch(msg, /=sk-/, 'never suggests typing the key into a command');
   }
 });
 
