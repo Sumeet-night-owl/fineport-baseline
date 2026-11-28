@@ -64,7 +64,7 @@ test('against the mock: every scenario and probe is reported, uploads are delete
   assert.ok(mock.requests.every((q) => q.hasAuth));
   // Local paths are replaced, so the report doesn't show a user name.
   assert.ok(!report.includes(outDir) && !report.includes(homedir()), 'no local paths in the report');
-  assert.match(report, /<run>\/out-a\/answers\.jsonl|<run>\\out-a\\answers\.jsonl/);
+  assert.match(report, /<run>[\\/]out-a[\\/]answers\.jsonl/);
 });
 
 test('refuses to run without a key or a model, and with a non-localhost test URL', async () => {
