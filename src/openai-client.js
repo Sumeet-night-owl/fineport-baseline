@@ -6,7 +6,7 @@
 // message, and every error response body, has it redacted before it leaves.
 // The client never logs request bodies either; logging is the runner's job.
 import { VERSION } from './version.js';
-import { FatalApiError, AbortedError, redact } from './errors.js';
+import { FatalApiError, AbortedError, StreamError, redact } from './errors.js';
 import { printable } from './printable.js';
 
 /** error.code values that mean the account is out of credit or over a spend limit (BASE-0004). */
@@ -196,19 +196,42 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
     }
 
     if (stream && res.ok) {
-      // Headers are in. From here the timeout is an idle timeout: it restarts
-      // on every chunk, so a long download is fine but a stalled one fails.
+      // Headers are in. From here the timeout is an idle timeout: it runs only
+      // while waiting for the next chunk, so a long download (or a slow disk)
+      // is fine but a stalled connection fails. Read errors become a
+      // StreamError carrying a fineport error object (FIN-17).
       clearTimeout(timer);
-      const restart = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => controller.abort(), timeoutMs);
-        timer.unref?.();
-      };
-      restart();
-      const body = res.body.pipeThrough(new TransformStream({
-        transform(chunk, c) { restart(); c.enqueue(chunk); },
-        flush() { clearTimeout(timer); },
-      }));
+      let stalled = false;
+      const reader = res.body.getReader();
+      const failed = () => new StreamError(stalled
+        ? fineportError('timeout', null, `The download stalled for more than ${timeoutMs / 1000}s.`)
+        : fineportError('network_error', null, 'The connection to OpenAI dropped during the download.'));
+      const body = new ReadableStream({
+        async pull(c) {
+          timer = setTimeout(() => { stalled = true; controller.abort(); }, timeoutMs);
+          timer.unref?.();
+          let chunk;
+          try {
+            chunk = await reader.read();
+          } catch {
+            c.error(failed());
+            return;
+          } finally {
+            clearTimeout(timer);
+          }
+          // Node 18 can end a body cut off by the idle timeout as if it were
+          // complete: once the timer has fired, the end is a stall, not success.
+          if (stalled) c.error(failed());
+          else if (chunk.done) c.close();
+          else c.enqueue(chunk.value);
+        },
+        cancel(reason) {
+          // The caller stopped reading (Ctrl-C, or a write error): end the download.
+          clearTimeout(timer);
+          controller.abort();
+          return reader.cancel(reason).catch(() => {});
+        },
+      });
       return { res, stream: body, latencyMs: Date.now() - started };
     }
 
@@ -301,7 +324,9 @@ export function createClient({ baseUrl, apiKey, headers = {}, timeoutMs, maxRetr
     /**
      * GET a download as a stream. Retried like getJson until the headers
      * arrive; once the body has started there are no retries, and a stall
-     * longer than the timeout makes reading the stream fail.
+     * longer than the timeout makes reading the stream fail. Read errors are
+     * StreamError (type "timeout" or "network_error"). Cancelling the stream
+     * ends the download.
      */
     getStream: (path, { fatalStatuses = [], authFatal = true, signal, onRetry } = {}) => request('GET', path, { stream: true, fatalStatuses, authFatal, signal, onRetry }),
   };

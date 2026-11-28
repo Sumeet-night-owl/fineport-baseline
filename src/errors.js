@@ -40,3 +40,17 @@ export class AbortedError extends Error {
     this.name = 'AbortedError';
   }
 }
+
+/**
+ * Reading a download's body failed after the headers arrived (FIN-17).
+ * `error` is a fineport error object (FORMAT.md, "error"): type "timeout"
+ * when the body stalled longer than the timeout, "network_error" when the
+ * connection dropped.
+ */
+export class StreamError extends Error {
+  constructor(error) {
+    super(error.message);
+    this.name = 'StreamError';
+    this.error = error;
+  }
+}

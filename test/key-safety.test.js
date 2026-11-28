@@ -158,6 +158,28 @@ test('5. Ctrl-C mid-run', { skip: !POSIX && 'POSIX signals' }, async (t) => {
   assertNoLeaks('Ctrl-C', r, out, [mock]);
 });
 
+test('6. downloads (FIN-17): training refused with the key echoed, a stalled download, a dropped one', async (t) => {
+  const dir = fresh();
+  const p = writePrompts(dir);
+  const out = join(dir, 'out');
+  const echo = { error: { message: `Not allowed to download files of purpose: fine-tune (key ${KEY})`, type: 'invalid_request_error', param: null, code: null } };
+  const mock = await mockFor(t, {
+    dropConnectionOnDownload: 'file-result1',
+    script: [
+      { path: '/v1/files/file-train1/content', status: 400, json: echo },
+      { path: '/v1/files/file-valid1/content', text: 'partial', stall: true },
+    ],
+  });
+  const r = await run(baseArgs(p, out, ['--timeout', '5']), { mock });
+  assert.equal(r.status, 0, r.stderr);
+  const files = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).fine_tune.files;
+  assert.deepEqual(files.map((f) => [f.kind, f.status, f.error?.type]), [
+    ['training', 'refused', 'invalid_request_error'], ['validation', 'failed', 'timeout'], ['result', 'failed', 'network_error'],
+  ]);
+  assert.match(files[0].reason, /sk-\*\*\*/, 'the echoed key is redacted in the manifest');
+  assertNoLeaks('downloads', r, out, [mock]);
+});
+
 test('7. OPENAI_BASE_URL pointing at a fake proxy: the proxy gets nothing, and the warning is printed', async (t) => {
   const dir = fresh();
   const out = join(dir, 'out');

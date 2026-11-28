@@ -31,7 +31,7 @@ const jobRequests = (mock) => mock.requests.filter((r) => r.path === jobsPath);
 
 // ---------- finding the job ----------
 
-test('the job on page 1: saved with its checkpoints; files: [] for FIN-17', async (t) => {
+test('the job on page 1: saved with its checkpoints; lookupFineTune leaves files to recordFineTune', async (t) => {
   const { mock, warnings, outDir, lookup } = await setup(t);
   const block = await lookup();
   assert.deepEqual(block, { job_found: true, job_id: 'ftjob-abc123', pages_scanned: 1, error: null, files: [] });
@@ -160,7 +160,9 @@ test('CLI: the job is found and saved; the manifest has the fine_tune block (str
   assert.equal(r.status, 0, r.stderr);
   const m = manifestOf(out);
   assert.deepEqual(validate(manifestSchema, m, { strict: true }), []);
-  assert.deepEqual(m.fine_tune, { job_found: true, job_id: 'ftjob-abc123', pages_scanned: 1, error: null, files: [] });
+  const { files, ...lookup } = m.fine_tune;
+  assert.deepEqual(lookup, { job_found: true, job_id: 'ftjob-abc123', pages_scanned: 1, error: null });
+  assert.deepEqual(files.map((f) => f.status), ['saved', 'saved', 'saved'], 'downloads: test/downloads.test.js');
   assert.ok(existsSync(join(out, JOB_FILE)) && existsSync(join(out, CHECKPOINTS_FILE)));
 });
 

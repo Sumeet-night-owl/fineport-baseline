@@ -17,7 +17,8 @@ import { buildRecord } from '../src/record.js';
 import { runAll } from '../src/runner.js';
 import { createProgress } from '../src/progress.js';
 import { runRepeats } from '../src/repeat.js';
-import { lookupFineTune } from '../src/fine-tune.js';
+import { recordFineTune } from '../src/fine-tune.js';
+import { trainingFileWarning } from '../src/downloads.js';
 import { AbortedError } from '../src/errors.js';
 import { EXIT } from '../src/exit-codes.js';
 
@@ -214,19 +215,20 @@ async function main() {
   // A run that didn't reach the repeats keeps the earlier summary (FORMAT.md).
   const repeatBlock = config.repeat === 0 ? null : (repeats.summary ?? manifest?.repeat ?? null);
 
-  // The fine-tuning job lookup (FIN-16), last: everything paid for is saved
-  // first, and the manifest is written just before it. Lookup problems are
-  // warnings; only Ctrl-C stops it. --skip-files keeps the earlier result.
+  // The fine-tuning job lookup and file downloads (FIN-16, FIN-17), last:
+  // everything paid for is saved first, and the manifest is written before
+  // and during it. Problems are warnings; only Ctrl-C stops it (BASE-0008,
+  // BASE-0009). --skip-files keeps the earlier result.
   let lookupInterrupted = false;
+  let trainingWarning = null;
   if (!failure && !repeats.failure && !summary.interrupted && !repeats.interrupted && !config.skipFiles) {
     await saveManifest(final, repeatBlock);
     try {
-      const found = await lookupFineTune({ client, outDir: config.outDir, model: config.model, signal: controller.signal, warn });
-      if (fineTune?.job_found && !found.job_found) {
-        warn('This run could not find the fine-tuning job; the manifest keeps the one an earlier run found.');
-      } else {
-        fineTune = found;
-      }
+      fineTune = await recordFineTune({
+        client, outDir: config.outDir, model: config.model, signal: controller.signal, warn, previous: fineTune,
+        onChange: async (block) => { fineTune = block; await saveManifest(final, repeatBlock); },
+      });
+      trainingWarning = trainingFileWarning(fineTune?.files ?? []);
     } catch (e) {
       if (!(e instanceof AbortedError)) throw e;
       lookupInterrupted = true;
@@ -259,6 +261,7 @@ async function main() {
     const failedRepeats = rs.requested - rs.ok;
     say(`Repeat check: ${rs.identical_output} of ${rs.ok} answers identical on re-ask${failedRepeats > 0 ? ` (${plural(failedRepeats, 'repeat')} not done; run again to retry)` : ''}.`);
   }
+  if (trainingWarning) say(trainingWarning);
   if (summary.interrupted || repeats.interrupted || lookupInterrupted) {
     say('Stopped. Run the same command again to continue.');
     return EXIT.INTERRUPTED;

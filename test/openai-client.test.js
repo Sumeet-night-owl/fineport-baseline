@@ -376,7 +376,7 @@ test('getStream: a dropped connection mid-body makes reading fail, with no retry
   const { mock, client } = await setup(t, { dropConnectionOnDownload: 'file-train1' });
   const r = await client.getStream('/files/file-train1/content');
   assert.equal(r.ok, true);
-  await assert.rejects(readAll(r.stream));
+  await assert.rejects(readAll(r.stream), (e) => e.name === 'StreamError' && e.error.type === 'network_error');
   assert.equal(mock.requests.length, 1);
 });
 
@@ -386,8 +386,32 @@ test('getStream: a stalled body fails after the idle timeout', async (t) => {
   const r = await client.getStream('/files/file-train1/content');
   assert.equal(r.ok, true);
   const started = Date.now();
-  await assert.rejects(readAll(r.stream));
+  await assert.rejects(readAll(r.stream), (e) => e.name === 'StreamError' && e.error.source === 'fineport' && e.error.type === 'timeout');
   assert.ok(Date.now() - started < 2000);
+});
+
+test('getStream: a body that ends cleanly when the idle timeout aborts it (Node 18) is still a timeout', async (t) => {
+  // Node 18's fetch can end an aborted body as if it were complete. Fake that
+  // fetch, so the check doesn't depend on which Node version runs the test.
+  const realFetch = globalThis.fetch;
+  // The idle timer is unref'd and there's no real socket, so keep the process
+  // alive until it fires.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => { globalThis.fetch = realFetch; clearInterval(keepAlive); });
+  globalThis.fetch = async (_url, { signal }) => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    body: new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('partial'));
+        signal.addEventListener('abort', () => c.close(), { once: true });
+      },
+    }),
+  });
+  const client = createClient({ baseUrl: 'http://127.0.0.1:9/v1', apiKey: KEY, timeoutMs: 100, maxRetries: 0, maxWaitMs: 0 });
+  const r = await client.getStream('/files/file-train1/content');
+  await assert.rejects(readAll(r.stream), (e) => e.name === 'StreamError' && e.error.type === 'timeout');
 });
 
 // ---------- host guard ----------

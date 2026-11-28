@@ -38,7 +38,8 @@ The schemas themselves are written for lenient reading (`additionalProperties: t
 ```
 
 - `fine-tune-job.json`, `fine-tune-checkpoints.json` and `files-list.json` are the OpenAI API responses, saved unchanged and pretty-printed. This format doesn't define their contents. When the file list spans several pages, `files-list.json` is one list object (`{ "object": "list", "data": [...], "has_more": ... }`) with every page's `data` merged in order.
-- Files in `training-files/` are named `<kind>-<file id>-<filename>`, where `kind` is `training`, `validation` or `result` and the filename keeps only `[A-Za-z0-9._-]` (other characters become `_`, max 100 characters).
+- Files in `training-files/` are named `<kind>-<file id>-<filename>`, where `kind` is `training`, `validation` or `result` and the file id and filename keep only `[A-Za-z0-9._-]` (other characters become `_`, max 100 characters each). The filename comes from the file's metadata (`file` if it has none).
+- `training-files/` is created only when a download starts. Each file is written to `<name>.part`, checked against the size in its metadata, flushed to disk and then renamed, so a file with its final name is always complete. A `.part` file is deleted when its download fails or is stopped; one left behind means the process was killed.
 - On POSIX systems the folder is created with mode `0700` and every file in it with mode `0600`. The folder holds production prompts and answers.
 - `.gitignore` is only written if the folder doesn't already have one.
 - `answers.removed.jsonl` is a side file **outside the v1 contract**: readers must not depend on it. When a prompt is no longer in the prompts file, its answer moves here instead of being deleted, so a run with a shorter prompts file never throws away paid answers. It has the same record format as `answers.jsonl`, one record per `id`. If the prompt comes back in a later run, its answer moves back to `answers.jsonl` without being sent again (see BASE-0006). The file is removed when it would be empty.
@@ -251,7 +252,7 @@ Each line has the same shape as an answer record, with these differences:
 Written twice per run: once when the run starts, and again when it ends, including runs interrupted with Ctrl-C and runs stopped by a fatal error. A resumed run updates it and appends to `runs`. Pretty-printed with 2-space indentation, written atomically (temporary file, then rename). It never contains the API key. Every v1.0 field below is always present; fields that don't apply are `null`.
 
 - **Never written when nothing ran.** Bad input, a missing key or a refused resume stop before the run starts, and leave an existing `manifest.json` untouched, so it keeps describing the runs that really happened.
-- **In progress:** while a run is going, top-level `finished_at` and that run's `runs[].finished_at` are `null`. If they're still `null` when no run is going, that run never finished (a hard crash, for example the process was killed). While in progress, `answers_file` and `counts` describe the folder as it was when the run started; `fine_tune` and `repeat` keep the earlier run's values (or `null`) until this run's steps have run.
+- **In progress:** while a run is going, top-level `finished_at` and that run's `runs[].finished_at` are `null`. If they're still `null` when no run is going, that run never finished (a hard crash, for example the process was killed). While in progress, `answers_file` and `counts` describe the folder as it was when the run started; `fine_tune` and `repeat` keep the earlier run's values (or `null`) until this run's steps have run. `fine_tune` is also written once the job is found and after each file download, so a stop during the downloads loses only the file in progress.
 - **Checksums detect changes to the files after the run.** They aren't proof against deliberate edits: anyone who edits a file can recompute its checksum.
 
 <!-- fields:manifest -->
@@ -289,7 +290,7 @@ Written twice per run: once when the run starts, and again when it ends, includi
 | `counts.ok` | integer ≥ 0 | `ok` records in the final `answers.jsonl`. |
 | `counts.failed` | integer ≥ 0 | `failed` records in the final `answers.jsonl`. |
 | `counts.skipped_resumed` | integer ≥ 0 | Prompts the latest run skipped because they already had a matching `ok` record. |
-| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` until a lookup has run in this folder. A later run with `--skip-files`, or one that stops before or during the lookup (Ctrl-C, fatal error), keeps the earlier result; so does a lookup that fails or doesn't find the job after an earlier run found it. `settings.skip_files` records the latest run's flag. Lookup problems never change the exit code. |
+| `fine_tune` | object or null | Fine-tuning job lookup and file downloads. `null` until a lookup has run in this folder. A later run with `--skip-files`, or one that stops before or during the lookup (Ctrl-C, fatal error), keeps the earlier result; so does a lookup that fails or doesn't find the job after an earlier run found it. A stop during the downloads keeps the lookup and the files finished so far. `settings.skip_files` records the latest run's flag. Lookup and download problems never change the exit code. |
 | `fine_tune.job_found` | boolean | Whether the job that created `model` was found. |
 | `fine_tune.job_id` | string or null | The job's id, if found. |
 | `fine_tune.pages_scanned` | integer ≥ 0 | Pages of `GET /fine_tuning/jobs` read while looking. |
@@ -299,13 +300,20 @@ Written twice per run: once when the run starts, and again when it ends, includi
 | `fine_tune.error.status` | integer or null | |
 | `fine_tune.error.code` | string or null | |
 | `fine_tune.error.message` | string | |
-| `fine_tune.files` | array | Every file download attempted. Empty if the job wasn't found, and in this version (file downloads aren't recorded yet). |
+| `fine_tune.files` | array | Every file download attempted, in the job's order (training, validation, results). Merged across runs by `id`: a file an earlier run saved, still on disk with the same size and `sha256`, is kept and not downloaded again, so a saved file is never replaced by a later refusal or failure. A file no longer on disk (or changed) is downloaded again. Entries for files the job doesn't name are kept. A file stopped with Ctrl-C gets no new entry. Empty if the job was never found. |
 | `fine_tune.files[].id` | string | OpenAI file id. |
 | `fine_tune.files[].kind` | `"training"`, `"validation"` or `"result"` | |
-| `fine_tune.files[].status` | `"saved"`, `"refused"` or `"failed"` | `refused`: OpenAI returned a 4xx. `failed`: the download broke off. |
+| `fine_tune.files[].status` | `"saved"`, `"refused"` or `"failed"` | `refused`: OpenAI returned a 4xx that retrying won't fix, for the metadata or the content (a 404 means the file no longer exists at OpenAI). `failed`: anything a later run may fix: retries ran out (429, 5xx, network), the download stalled or broke off, fewer bytes arrived than the metadata says, or the file couldn't be written (a full disk, for example). |
 | `fine_tune.files[].saved_as` | string or null | Path relative to the output folder, if saved. |
 | `fine_tune.files[].bytes` | integer or null | Size of the saved file. |
-| `fine_tune.files[].reason` | string or null | Why it wasn't saved. |
+| `fine_tune.files[].reason` | string or null | Why it wasn't saved: `"file no longer exists at OpenAI"`, `"incomplete download"`, or the HTTP status and OpenAI's message (for example `"400 Not allowed to download files of purpose: fine-tune"`), or fineport-baseline's message. |
+| `fine_tune.files[].sha256` | string or null | SHA-256 of the saved file, computed while it downloaded, 64 lowercase hex characters. `null` if not saved. |
+| `fine_tune.files[].error` | object or null | The error behind a refused or failed download, same shape as an answer record's `error`; `null` if saved. fineport errors here include `timeout` (stalled), `network_error` (connection dropped), `incomplete_download` and `write_error`. |
+| `fine_tune.files[].error.source` | `"openai"` or `"fineport"` | |
+| `fine_tune.files[].error.type` | string or null | |
+| `fine_tune.files[].error.status` | integer or null | |
+| `fine_tune.files[].error.code` | string or null | |
+| `fine_tune.files[].error.message` | string | |
 | `repeat` | object or null | Repeat-sample summary. `null` when `settings.repeat` is `0`, no prompt was `ok`, or the sample hasn't run (yet). |
 | `repeat.requested` | integer ≥ 0 | `min(settings.repeat, ok prompts)`. |
 | `repeat.sent` | integer ≥ 0 | Prompts in the sample with a counting repeat (`ok` or failed), including ones from earlier runs. |
@@ -382,7 +390,15 @@ A run of 500 prompts where 3 failed, then a second run that re-sent only those 3
         "status": "refused",
         "saved_as": null,
         "bytes": null,
-        "reason": "400 Not allowed to download files of purpose: fine-tune"
+        "reason": "400 Not allowed to download files of purpose: fine-tune",
+        "sha256": null,
+        "error": {
+          "source": "openai",
+          "type": "invalid_request_error",
+          "status": 400,
+          "code": null,
+          "message": "Not allowed to download files of purpose: fine-tune"
+        }
       },
       {
         "id": "file-R3su1tF1l3",
@@ -390,7 +406,9 @@ A run of 500 prompts where 3 failed, then a second run that re-sent only those 3
         "status": "saved",
         "saved_as": "training-files/result-file-R3su1tF1l3-step_metrics.csv",
         "bytes": 48213,
-        "reason": null
+        "reason": null,
+        "sha256": "3b7e1f0c9a2d4e6b8c5a7f1e3d9b2c4a6e8f0d1c3b5a7e9f2d4c6b8a0e1f3d5c",
+        "error": null
       }
     ]
   },
@@ -470,7 +488,7 @@ Other differences don't stop a resume:
 - **New fields in v1 must be optional.** A field added after v1.0 is missing from files written by older versions, so readers must handle it being absent. It's left out of the schema's `required` list, and marked "Optional, added in v1.x" in the tables here.
 - **Making a field required means v2.** That includes making an optional v1 field required later.
 - **Renaming or removing a field, changing its type or meaning, or adding a value to an enum is also a breaking change** and requires `fineport.baseline.v2`. Readers must check `format` and refuse values they don't support.
-- **Exception: new `source: "fineport"` error types can be added within v1.** `error.type` is a plain string, not an enum, so the list of fineport types (`network_error`, `timeout`, `invalid_response`, `retry_wait_too_long`) may grow without a format change. Readers must treat an unknown fineport type as a generic failure. The same applies to `fine_tune.error.type`, which has the same shape.
+- **Exception: new `source: "fineport"` error types can be added within v1.** `error.type` is a plain string, not an enum, so the list of fineport types (`network_error`, `timeout`, `invalid_response`, `retry_wait_too_long`, and for downloads `incomplete_download` and `write_error`) may grow without a format change. Readers must treat an unknown fineport type as a generic failure. The same applies to `fine_tune.error.type` and `fine_tune.files[].error.type`, which have the same shape.
 - `request`, `response`, `reference`, `metadata` and `usage` contain data from the customer or from OpenAI. Their inner fields aren't part of this format, and can change whenever OpenAI changes its API.
 - This document, the schemas and their tests change together. Never change one without the others.
 
@@ -503,3 +521,9 @@ Fine-tuning job lookup, checked on **2026-11-27** against OpenAI's API reference
 - `GET /files` pages with `after`, and responses carry `has_more`; `limit` is marked deprecated in one version of the reference. A community report says `after` was once ignored while `has_more` stayed `true`, so paging stops when a page doesn't move forward. <https://developers.openai.com/api/reference/resources/files/methods/list>
 - Fine-tuned models and files created in a project are visible only to that project's members and organization owners (fine-tuned models in the Default project are the exception), and a project key is scoped to its project. **Unconfirmed:** whether the jobs list is filtered by project in the same way. The not-found warning suggests setting `OPENAI_PROJECT_ID` and `OPENAI_ORG_ID`. <https://help.openai.com/en/articles/8867743-assign-api-key-permissions>
 - **Restricted keys:** community reports (no official page found) show a key without a permission getting **401** with "You have insufficient permissions for this operation. Missing scopes: ...", sometimes with code `missing_scope`. So a 401 on the lookup is recorded in `fine_tune.error` and doesn't stop the run. FIN-25 checks the real status and message.
+
+File downloads, checked on **2026-11-27** against OpenAI's API reference and community reports:
+
+- `GET /files/{file_id}` returns the file's metadata, including `filename`, `bytes` and `purpose`. `GET /files/{file_id}/content` returns the file's contents. <https://developers.openai.com/api/reference/resources/files/methods/content>
+- **Training files are usually refused:** a 400 with "Not allowed to download files of purpose: fine-tune". OpenAI's docs don't publish which purposes can be downloaded; this comes from a community thread where OpenAI staff said the docs could be clearer, and from third-party error guides saying fine-tuning *results* (`fine-tune-results`) can be downloaded but training inputs can't. Older reports tie the refusal to free accounts. So fineport-baseline still tries, records what happened, and tells the customer to keep their own copy when the training file isn't saved. <https://community.openai.com/t/retrieve-file-content-api-is-not-allowing-to-retrive-content/11952>, <https://portkey.ai/error-library/permission-error-10110>
+- **Unconfirmed:** whether a restricted key without file read access gets 401 or 403 here, and whether OpenAI sends `Content-Length` for downloads. The size check uses the metadata `bytes`, not the header. FIN-25 checks both.

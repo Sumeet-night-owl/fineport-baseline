@@ -20,5 +20,6 @@ Open and needs-review rows are listed first.
 | [BASE-0006](BASE-0006-paid-answers-are-never-lost.md) | Paid answers are never lost; a half-written last line is repaired, and answers for removed prompts are moved aside | accepted | recorder | 2026-11-26 |
 | [BASE-0007](BASE-0007-repeat-sample-default-100-and-stable-sample.md) | Repeat sample defaults to 100 prompts, ranked per prompt so the sample stays stable | accepted | recorder | 2026-11-26 |
 | [BASE-0008](BASE-0008-fine-tuning-lookup-never-stops-the-run.md) | The fine-tuning job lookup never stops the run, and never replaces an earlier result with a worse one | accepted | recorder | 2026-11-27 |
+| [BASE-0009](BASE-0009-file-downloads-are-checked-and-never-lost.md) | File downloads are checked before they count, and a saved file is never lost to a later run | accepted | recorder | 2026-11-27 |
 
 Dates are when the decision was made (from the code or commit), not when the record was written.
