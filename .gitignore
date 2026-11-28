@@ -4,3 +4,4 @@ customer-data/
 *.log
 .env
 .claude/docs-denylist.txt
+scratch/
