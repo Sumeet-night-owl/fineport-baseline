@@ -50,7 +50,7 @@ Also, saved answers whose `request.model` differs from `--model` stop the run wi
 
 ## References
 
-- src/answers-store.js, bin/fineport-baseline.js
+- src/answers-store.js, src/run.js (moved from bin/fineport-baseline.js in FIN-18)
 - test/answers-store.test.js, test/cli-run.test.js
 - FORMAT.md, "Output folder" and "answers.jsonl"
 

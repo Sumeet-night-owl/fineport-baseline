@@ -308,7 +308,7 @@ test('CLI: training refused, results saved: exit 0, the box at the end, manifest
   assert.deepEqual(m.fine_tune.files.map((f) => [f.kind, f.status]), [['training', 'refused'], ['validation', 'saved'], ['result', 'saved']]);
   assert.match(r.stderr, /Warning: OpenAI refused the training file file-train1/);
   assert.match(r.stderr, /\+-+\+\n\| OpenAI wouldn't give back your training file\./);
-  assert.ok(r.stderr.trimEnd().endsWith('+'), 'the box is the last thing printed');
+  assert.match(r.stderr, /\n {2}Files: +training refused, validation saved, result saved\n\+-+\+\n[\s\S]*\+\nNext:\n/, 'the box is inside the summary, before Next');
 });
 
 test('CLI: all saved: no box; a second run sends no download requests and keeps the entries', async (t) => {
