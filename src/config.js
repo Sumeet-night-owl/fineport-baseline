@@ -94,8 +94,9 @@ function baseUrl(env) {
 
 const missingKeyMessage = [
   "OPENAI_API_KEY isn't set. Set it in this terminal, then run the command again:",
-  '  macOS / Linux:         export OPENAI_API_KEY=sk-...',
-  '  Windows (PowerShell):  $env:OPENAI_API_KEY="sk-..."',
+  "  macOS / Linux:         printf 'OpenAI key: '; read -rs OPENAI_API_KEY; echo; export OPENAI_API_KEY",
+  "  Windows (PowerShell):  $env:OPENAI_API_KEY = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'OpenAI key')).Password",
+  'These ask for the key without showing it or saving it in your shell history.',
 ].join('\n');
 
 /**
