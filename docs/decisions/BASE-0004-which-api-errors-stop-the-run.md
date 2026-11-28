@@ -18,7 +18,7 @@ Fetching fine-tuning job details and files is optional context: a key or organiz
 ## Decision
 
 **Stop the run** (`FatalApiError`, from `src/openai-client.js`):
-- 401 on any request: the key is wrong.
+- 401 on chat requests, and on other requests unless the caller says otherwise: the key is wrong. (The fine-tuning lookup makes 401 non-fatal; see BASE-0008.)
 - A billing error on any request: `error.type` is `insufficient_quota`, or `error.code` is in `BILLING_CODES` (`insufficient_quota`, `credit_balance_exhausted`, `organization_usage_limit_exceeded`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`).
 - On chat requests only: 403 (the key or project can't use the model), and a missing model (404, or `error.code` `model_not_found` with any status). The message names the `--model` value.
 - On other requests: only the statuses the caller lists. Fine-tuning and file lookups list none, so a 403 there is a normal failure.
@@ -58,3 +58,5 @@ Fetching fine-tuning job details and files is optional context: a key or organiz
 - FORMAT.md, "error" (fineport types)
 
 ## Revisions
+
+- 2026-11-27: 401 is non-fatal on the fine-tuning lookup (restricted keys); see BASE-0008.

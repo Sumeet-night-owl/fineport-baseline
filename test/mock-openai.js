@@ -85,7 +85,7 @@ export async function createMock(options = {}) {
     model: MOCK_MODEL, rateLimitTimes: 0, serverErrorTimes: 0, badRequestMarker: null,
     insufficientQuota: false, unauthorized: false, slowMs: 0,
     jobPage: 1, jobsPerPage: 20, noJob: false, jobsForbidden: false,
-    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, ...options,
+    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, filesPerPage: Infinity, ...options,
   };
   // Scripted responses, served in order to matching requests before the
   // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
@@ -234,8 +234,11 @@ export async function createMock(options = {}) {
     if (req.method === 'GET' && pathname === '/v1/fine_tuning/jobs') return listJobs(res, query);
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/fine_tuning\/jobs\/([^/]+)\/checkpoints$/))) return checkpoints(res, m[1]);
     if (req.method === 'GET' && pathname === '/v1/files') {
-      const data = [...files.values()].map((f) => f.meta).filter((f) => !query.purpose || f.purpose === query.purpose);
-      return send(res, 200, { object: 'list', data, has_more: false });
+      // Pages with `after` (the last file id), filesPerPage at a time.
+      const all = [...files.values()].map((f) => f.meta).filter((f) => !query.purpose || f.purpose === query.purpose);
+      const start = query.after ? all.findIndex((f) => f.id === query.after) + 1 : 0;
+      const data = all.slice(start, start + o.filesPerPage);
+      return send(res, 200, { object: 'list', data, has_more: start + o.filesPerPage < all.length });
     }
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/files\/([^/]+)\/content$/))) return fileContent(res, m[1]);
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/files\/([^/]+)$/))) {

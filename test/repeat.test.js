@@ -75,7 +75,7 @@ test('10 prompts, --repeat 4: 4 valid repeat records with the original request, 
     assert.equal(x.line, original.line);
   }
   assert.deepEqual(Object.keys(reps[0]).slice(0, 4), ['format', 'id', 'repeat_of_id', 'repeat_index']);
-  const sentBodies = mock.requests.slice(10).map((q) => q.body);
+  const sentBodies = mock.requests.filter((q) => q.path === '/v1/chat/completions').slice(10).map((q) => q.body);
   assert.deepEqual(sentBodies.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     reps.map((x) => originals.get(x.repeat_of_id).request).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     'what OpenAI received for each repeat is exactly the saved request');
