@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { createMock, MOCK_MODEL } from './mock-openai.js';
 import { tempRoot, runCli, OFFLINE, whenLines } from './helpers/cli.js';
 import { readTree } from './helpers/read-tree.js';
+import { leakFinder } from './helpers/leaks.js';
 
 const KEY = 'sk-test-SECRET-1234567890';
 const SECRET = 'SECRET-1234567890';
@@ -52,34 +53,7 @@ const run = (args, { mock, env = {}, onSpawn } = {}) => runCli(args, { mock, env
 const baseArgs = (p, out, more = []) => ['--model', MOCK_MODEL, '--prompts', p.path, '--system', p.system, '--out', out, '--repeat', '0', ...more];
 
 /** The three checks every scenario ends with. */
-/**
- * The key's secret part as text, and in the encodings that would hide it:
- * - base64 and base64url: the encoding of a substring depends on where it
- *   starts relative to a 3-byte group, so encode SECRET from each of its
- *   first three characters, cut to whole groups. Whatever comes before the
- *   key (for example "user:" in a Basic auth header), one of the three
- *   appears verbatim in the encoded output.
- * - hex, plain and spaced (how Node prints a Buffer).
- */
-function forbiddenForms(secret) {
-  const forms = [['text', secret]];
-  for (let k = 0; k < 3; k++) {
-    const part = secret.slice(k);
-    const bytes = Buffer.from(part.slice(0, part.length - (part.length % 3)));
-    forms.push([`base64 (from char ${k})`, bytes.toString('base64')]);
-    forms.push([`base64url (from char ${k})`, bytes.toString('base64url')]);
-  }
-  const hex = Buffer.from(secret).toString('hex');
-  forms.push(['hex', hex], ['hex, spaced', hex.match(/../g).join(' ')]);
-  return forms;
-}
-const FORBIDDEN = forbiddenForms(SECRET);
-/** The first forbidden form found in `text`, or null. */
-const leakIn = (text) => {
-  const lower = text.toLowerCase();
-  // Hex may be written in either case; base64 is case-sensitive.
-  return FORBIDDEN.find(([label, form]) => (label.startsWith('hex') ? lower.includes(form) : text.includes(form)))?.[0] ?? null;
-};
+const leakIn = leakFinder(SECRET);
 
 function assertNoLeaks(name, r, out, usedMocks, { expectFiles = true } = {}) {
   const files = readTree(out);
