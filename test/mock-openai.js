@@ -85,7 +85,10 @@ export async function createMock(options = {}) {
     model: MOCK_MODEL, rateLimitTimes: 0, serverErrorTimes: 0, badRequestMarker: null,
     insufficientQuota: false, unauthorized: false, slowMs: 0,
     jobPage: 1, jobsPerPage: 20, noJob: false, jobsForbidden: false,
-    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, filesPerPage: Infinity, ...options,
+    refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, filesPerPage: Infinity,
+    // restrictedKey: a key that may call chat but gets 401 "Missing scopes" on
+    // /fine_tuning and /files, like a restricted OpenAI key (FIN-25).
+    restrictedKey: null, ...options,
   };
   // Scripted responses, served in order to matching requests before the
   // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
@@ -97,7 +100,7 @@ export async function createMock(options = {}) {
   const files = seedFiles();
   const requests = [];
   const timers = new Set();
-  let inFlight = 0, maxInFlight = 0, chatCalls = 0, completionId = 0;
+  let inFlight = 0, maxInFlight = 0, chatCalls = 0, completionId = 0, uploads = 0;
 
   const sleep = (ms) => new Promise((resolve) => {
     const t = setTimeout(() => { timers.delete(t); resolve(); }, ms);
@@ -215,7 +218,7 @@ export async function createMock(options = {}) {
     res.end(payload);
   }
 
-  async function route(req, res, url, body) {
+  async function route(req, res, url, body, rawBody) {
     const { pathname } = url;
     const query = Object.fromEntries(url.searchParams);
     if (!/^Bearer \S+/.test(req.headers.authorization ?? '')) {
@@ -225,6 +228,10 @@ export async function createMock(options = {}) {
       const key = req.headers.authorization.slice(7);
       const masked = `${key.slice(0, 8)}${'*'.repeat(Math.max(0, key.length - 12))}${key.slice(-4)}`;
       return send(res, 401, err(`Incorrect API key provided: ${masked}. You can find your API key at https://platform.openai.com/account/api-keys.`, 'invalid_request_error', 'invalid_api_key'));
+    }
+    if (o.restrictedKey && req.headers.authorization === `Bearer ${o.restrictedKey}` && /^\/v1\/(fine_tuning|files)/.test(pathname)) {
+      const scope = pathname.startsWith('/v1/files') ? 'api.files.read' : 'api.fine_tuning.jobs.read';
+      return send(res, 401, err(`You have insufficient permissions for this operation. Missing scopes: ${scope}.`, 'invalid_request_error', 'missing_scope'));
     }
     const scripted = script.findIndex((s) => s.path === pathname);
     if (scripted !== -1) return serveScripted(req, res, script.splice(scripted, 1)[0]);
@@ -237,8 +244,24 @@ export async function createMock(options = {}) {
       // Pages with `after` (the last file id), filesPerPage at a time.
       const all = [...files.values()].map((f) => f.meta).filter((f) => !query.purpose || f.purpose === query.purpose);
       const start = query.after ? all.findIndex((f) => f.id === query.after) + 1 : 0;
-      const data = all.slice(start, start + o.filesPerPage);
-      return send(res, 200, { object: 'list', data, has_more: start + o.filesPerPage < all.length });
+      const perPage = query.limit ? Math.max(1, Number(query.limit) || 1) : o.filesPerPage;
+      const data = all.slice(start, start + perPage);
+      return send(res, 200, { object: 'list', data, has_more: start + perPage < all.length });
+    }
+    if (req.method === 'POST' && pathname === '/v1/files') {
+      // Multipart upload, parsed just enough for small text files.
+      const purpose = /name="purpose"\r\n\r\n([^\r]*)/.exec(rawBody)?.[1];
+      const filename = /filename="([^"]*)"/.exec(rawBody)?.[1] ?? 'upload';
+      const content = /filename="[^"]*"\r\n(?:[^\r]*\r\n)*?\r\n([\s\S]*?)\r\n--/.exec(rawBody)?.[1] ?? '';
+      if (!purpose) return send(res, 400, err("Missing required parameter: 'purpose'.", 'invalid_request_error', null, 'purpose'));
+      const id = `file-upload${++uploads}`;
+      const meta = { id, object: 'file', bytes: Buffer.byteLength(content), created_at: Math.floor(Date.now() / 1000), filename, purpose, status: 'processed' };
+      files.set(id, { meta, content });
+      return send(res, 200, meta);
+    }
+    if (req.method === 'DELETE' && (m = pathname.match(/^\/v1\/files\/([^/]+)$/))) {
+      if (!files.delete(m[1])) return send(res, 404, err(`No such File object: ${m[1]}`, 'invalid_request_error', null, 'id'));
+      return send(res, 200, { id: m[1], object: 'file', deleted: true });
     }
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/files\/([^/]+)\/content$/))) return fileContent(res, m[1]);
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/files\/([^/]+)$/))) {
@@ -263,8 +286,9 @@ export async function createMock(options = {}) {
     // whether the Authorization header was exactly "Bearer <expectKey>".
     const authIsKey = o.expectKey === null ? undefined : authorization === `Bearer ${o.expectKey}`;
     requests.push({ at: Date.now(), method: req.method, path: url.pathname, rawUrl: req.url, query: Object.fromEntries(url.searchParams), headers, hasAuth: authorization !== undefined, authIsKey, rawBody: raw, body });
-    if (raw && body === null) return send(res, 400, err('We could not parse the JSON body of your request.', 'invalid_request_error'));
-    route(req, res, url, body).catch((e) => send(res, 500, err(`mock crashed: ${e.message}`, 'server_error')));
+    const multipart = String(req.headers['content-type'] ?? '').startsWith('multipart/');
+    if (raw && body === null && !multipart) return send(res, 400, err('We could not parse the JSON body of your request.', 'invalid_request_error'));
+    route(req, res, url, body, raw).catch((e) => send(res, 500, err(`mock crashed: ${e.message}`, 'server_error')));
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -275,6 +299,8 @@ export async function createMock(options = {}) {
     baseUrl: `${url}/v1`,
     requests,
     get maxInFlight() { return maxInFlight; },
+    /** Ids of the files the mock holds now (uploads included, deletions removed). */
+    fileIds: () => [...files.keys()],
     async close() {
       for (const t of timers) clearTimeout(t);
       timers.clear();
