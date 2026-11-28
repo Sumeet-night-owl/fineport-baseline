@@ -47,7 +47,7 @@ A run can also skip the lookup (`--skip-files`), stop before it (Ctrl-C, fatal e
 
 ## References
 
-- src/fine-tune.js, src/openai-client.js (`authFatal`), bin/fineport-baseline.js
+- src/fine-tune.js, src/openai-client.js (`authFatal`), src/run.js (moved from bin/fineport-baseline.js in FIN-18)
 - test/fine-tune.test.js, test/key-safety.test.js
 - FORMAT.md, "manifest.json" (`fine_tune`) and "OpenAI API fields used"
 - BASE-0004

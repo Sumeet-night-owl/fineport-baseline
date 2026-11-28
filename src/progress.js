@@ -23,7 +23,7 @@ export function createProgress({ total, stream = process.stderr, now = Date.now,
   let lastLoggedDone = 0;
   let finished = false;
 
-  const line = ({ done, ok, failed, retrying }) => `[ ${String(done).padStart(width)}/${total} ] ok ${ok} \u00b7 failed ${failed} \u00b7 retrying ${retrying}`;
+  const line = ({ done, ok, failed, retrying }) => `[ ${String(done).padStart(width)}/${total} ] ok ${ok}, failed ${failed}, retrying ${retrying}`;
 
   return {
     /** @param {{ done: number, ok: number, failed: number, retrying: number }} next */

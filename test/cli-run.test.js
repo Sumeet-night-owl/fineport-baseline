@@ -25,8 +25,8 @@ test('3 prompts fail with 400, then a re-run sends only those 3; one ok record p
   const first = await mockFor(t, { badRequestMarker: 'BAD' });
   const r1 = await runCli(baseArgs(prompts, out), { mock: first });
   assert.equal(r1.status, 1, 'finished, some failed (FIN-18)');
-  assert.match(r1.stderr, /Answers: 5 ok, 3 failed\. Saved in /);
-  assert.match(r1.stderr, /Run the same command again to retry the failed prompts\./);
+  assert.match(r1.stderr, /\n {2}Answers: +5 ok, 3 failed, 0 skipped -> .*answers\.jsonl\n/);
+  assert.match(r1.stderr, /\n {2}- 3 prompts failed \(see answers\.jsonl, status "failed"\)\. Run the same command again to retry them\.\n/);
   assert.equal(chatCount(first), 8);
   assert.deepEqual(answers(out).map((r) => r.status), ['ok', 'failed', 'ok', 'ok', 'failed', 'ok', 'failed', 'ok']);
 
@@ -203,7 +203,9 @@ test('a fatal error mid-run: exit 2, the message, and answers received so far ar
   const r = await runCli(baseArgs(writePrompts(dir, promptLines(5)), out), { mock });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Your OpenAI account is out of credit/);
-  assert.match(r.stderr, /Answers received so far are saved in /);
+  assert.match(r.stderr, /^Stopped: Your OpenAI account is out of credit/m);
+  assert.match(r.stderr, /- Fix the problem and run the same command again to continue\. The \d+ answers? saved so far (are|is) kept\./);
+  assert.doesNotMatch(r.stderr, /fineport\.ai/, 'no parity link after a stop');
   assert.ok(existsSync(join(out, 'answers.jsonl')));
   assert.ok(chatCount(mock) <= 4, 'no new prompts after the fatal error');
 });
@@ -227,8 +229,9 @@ test('Ctrl-C mid-run: exit 130, answers received are on disk, every line valid',
     },
   });
   assert.equal(r.status, 130, r.stderr);
-  assert.match(r.stderr, /Stopping: waiting for requests already sent\./);
-  assert.match(r.stderr, /Stopped\. Run the same command again to continue\./);
+  assert.match(r.stderr, /Stopping: waiting for requests already sent/);
+  assert.match(r.stderr, /^Stopped after \d+ of 30 prompts \(\d+s\)\.$/m);
+  assert.match(r.stderr, /- Run the same command again to continue\./);
   const saved = answers(out);
   assert.ok(saved.length >= 3 && saved.length < 30, String(saved.length));
   assert.ok(saved.every((x) => x.status === 'ok'));

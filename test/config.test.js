@@ -294,7 +294,7 @@ test('bin: valid options print warnings to stderr; a prompt that fails exits 1',
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /^Warning: OPENAI_BASE_URL is set but ignored/);
   assert.match(r.stderr, /Read 1 prompt\.\n/);
-  assert.match(r.stderr, /Answers: 0 ok, 1 failed\./);
+  assert.match(r.stderr, /\n {2}Answers: +0 ok, 1 failed, 0 skipped -> /);
   assert.ok(!r.stderr.includes(KEY));
 });
 
