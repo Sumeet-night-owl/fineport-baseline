@@ -143,19 +143,33 @@
           }
         },
         "files": {
-          "description": "Every file download attempted. Empty if the job wasn't found.",
+          "description": "Every file download attempted, merged across runs by id: a saved file still on disk is kept and not downloaded again. Empty if the job wasn't found.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["id", "kind", "status", "saved_as", "bytes", "reason"],
+            "required": ["id", "kind", "status", "saved_as", "bytes", "reason", "sha256", "error"],
             "properties": {
               "id": { "description": "OpenAI file id.", "type": "string" },
               "kind": { "enum": ["training", "validation", "result"] },
               "status": { "enum": ["saved", "refused", "failed"] },
               "saved_as": { "description": "Path relative to the output folder, or null if not saved.", "type": ["string", "null"] },
               "bytes": { "type": ["integer", "null"], "minimum": 0 },
-              "reason": { "description": "Why it wasn't saved, or null.", "type": ["string", "null"] }
+              "reason": { "description": "Why it wasn't saved, or null.", "type": ["string", "null"] },
+              "sha256": { "description": "SHA-256 of the saved file (64 lowercase hex characters), or null if not saved.", "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+              "error": {
+                "description": "The error behind a refused or failed download, or null.",
+                "type": ["object", "null"],
+                "additionalProperties": true,
+                "required": ["source", "type", "status", "code", "message"],
+                "properties": {
+                  "source": { "enum": ["openai", "fineport"] },
+                  "type": { "type": ["string", "null"] },
+                  "status": { "type": ["integer", "null"] },
+                  "code": { "type": ["string", "null"] },
+                  "message": { "type": "string" }
+                }
+              }
             }
           }
         }

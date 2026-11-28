@@ -1,4 +1,5 @@
-// Find and save the fine-tuning job that created --model (FIN-16).
+// Find and save the fine-tuning job that created --model (FIN-16), then
+// download its files (FIN-17, src/downloads.js).
 //
 // Runs after the answers and the repeat sample are saved, so a slow or failing
 // lookup never costs an answer. Lookup problems (403, 401 from a restricted
@@ -12,6 +13,7 @@ import { join } from 'node:path';
 import { writeAtomic } from './atomic-write.js';
 import { AbortedError, FatalApiError } from './errors.js';
 import { printable } from './printable.js';
+import { downloadFiles } from './downloads.js';
 
 export const MAX_PAGES = 50;
 export const JOB_FILE = 'fine-tune-job.json';
@@ -72,8 +74,14 @@ function describe(what, error) {
  * block. Throws AbortedError on Ctrl-C (the caller keeps the earlier result);
  * every other lookup problem is a warning and an entry in the block.
  * @returns {Promise<object>} { job_found, job_id, pages_scanned, error, files: [] }
+ *   (files are filled by recordFineTune)
  */
 export async function lookupFineTune(options) {
+  return (await findAndSave(options)).block;
+}
+
+/** lookupFineTune, plus the job object when found. */
+async function findAndSave(options) {
   try {
     return await lookup(options);
   } catch (e) {
@@ -81,8 +89,37 @@ export async function lookupFineTune(options) {
     // the lookup here: the answers are already saved.
     if (!(e instanceof FatalApiError)) throw e;
     options.warn(`${e.message} Answers are saved; job details weren't.`);
-    return { job_found: false, job_id: null, pages_scanned: 0, error: e.error, files: [] };
+    return { job: null, block: { job_found: false, job_id: null, pages_scanned: 0, error: e.error, files: [] } };
   }
+}
+
+/**
+ * The whole fine-tuning step: look up the job, then download its files
+ * (FIN-17), and return the new fine_tune block. `previous` is the earlier
+ * manifest's block. Results only get better across runs (BASE-0008,
+ * BASE-0009): a lookup that fails or finds nothing after an earlier run found
+ * the job keeps the earlier block, and downloads merge with the earlier files.
+ * `onChange(block)` is awaited once the job is found and after each file, so
+ * the caller can write the manifest as it goes.
+ * @throws {AbortedError} on Ctrl-C; the last block passed to onChange (or
+ *   `previous`) is what the folder should keep.
+ */
+export async function recordFineTune({ client, outDir, model, signal, warn, previous = null, onChange = async () => {}, maxPages = MAX_PAGES }) {
+  const { job, block } = await findAndSave({ client, outDir, model, signal, warn, maxPages });
+  if (!job) {
+    if (previous?.job_found) {
+      warn('This run could not find the fine-tuning job; the manifest keeps the one an earlier run found.');
+      return previous;
+    }
+    return block;
+  }
+  let current = { ...block, files: Array.isArray(previous?.files) ? previous.files : [] };
+  await onChange(current);
+  const files = await downloadFiles({
+    client, outDir, job, previous: current.files, signal, warn,
+    onChange: async (list) => { current = { ...current, files: list }; await onChange(current); },
+  });
+  return { ...current, files };
 }
 
 async function lookup({ client, outDir, model, signal, warn, maxPages = MAX_PAGES }) {
@@ -93,7 +130,7 @@ async function lookup({ client, outDir, model, signal, warn, maxPages = MAX_PAGE
   check();
   if (error) {
     warn(describe('fine-tuning jobs', error));
-    return block(null, pagesScanned, error);
+    return { job: null, block: block(null, pagesScanned, error) };
   }
 
   if (job) {
@@ -102,7 +139,7 @@ async function lookup({ client, outDir, model, signal, warn, maxPages = MAX_PAGE
     check();
     if (cp.ok) await writeAtomic(join(outDir, CHECKPOINTS_FILE), json(cp.body));
     else warn(`Saved the fine-tuning job ${printable(job.id, 80)}, but not its checkpoints (${cp.error.status ?? cp.error.type}).`);
-    return block(job, pagesScanned, null);
+    return { job, block: block(job, pagesScanned, null) };
   }
 
   if (capped) warn(`Stopped looking for the fine-tuning job after ${maxPages} pages of jobs.`);
@@ -120,5 +157,5 @@ async function lookup({ client, outDir, model, signal, warn, maxPages = MAX_PAGE
     warn(`Couldn't find the job that created this model. ${where} Your fine-tune files are listed in ${FILES_LIST_FILE}.`);
     if (files.capped || files.stuck) warn(`The file list in ${FILES_LIST_FILE} may be incomplete.`);
   }
-  return block(null, pagesScanned, null);
+  return { job: null, block: block(null, pagesScanned, null) };
 }

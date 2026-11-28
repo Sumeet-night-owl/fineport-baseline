@@ -48,7 +48,15 @@
         "status": "refused",
         "saved_as": null,
         "bytes": null,
-        "reason": "400 Not allowed to download files of purpose: fine-tune"
+        "reason": "400 Not allowed to download files of purpose: fine-tune",
+        "sha256": null,
+        "error": {
+          "source": "openai",
+          "type": "invalid_request_error",
+          "status": 400,
+          "code": null,
+          "message": "Not allowed to download files of purpose: fine-tune"
+        }
       },
       {
         "id": "file-R3su1tF1l3",
@@ -56,7 +64,9 @@
         "status": "saved",
         "saved_as": "training-files/result-file-R3su1tF1l3-step_metrics.csv",
         "bytes": 48213,
-        "reason": null
+        "reason": null,
+        "sha256": "3b7e1f0c9a2d4e6b8c5a7f1e3d9b2c4a6e8f0d1c3b5a7e9f2d4c6b8a0e1f3d5c",
+        "error": null
       }
     ]
   },
