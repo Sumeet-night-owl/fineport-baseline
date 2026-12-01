@@ -145,7 +145,7 @@ Done in 3m 12s.
   Files:        training refused, validation saved, result saved
 ```
 
-**Keep your own copy of your training file.** OpenAI usually refuses to let anyone download a training file, so the tool will often say it couldn't save it. Without the training data, nobody can train a replacement on it.
+**Keep your own copy of your training file.** Whether OpenAI lets you download it depends on your account. In a test on 2026-12-01, a paid account could download a training file, and a free account was refused ("downloading of fine-tune training files is disabled for free accounts"). Even when the tool saves it, keep your own copy: without the training data, nobody can train a replacement on it.
 
 ### Exit codes
 
@@ -197,13 +197,13 @@ Each heading below is how the message starts, word for word (after `Warning:` or
 
 **`OpenAI refused the request`** A 403: the key or project isn't allowed to use the model, for example a restricted key without access to it. The message includes OpenAI's reason. Exit code 2.
 
-**`OpenAI asked us to wait`** OpenAI's rate limit asked for a longer wait than `--max-wait` allows, so that prompt was marked failed instead of waiting. Run the same command again later, or raise `--max-wait`. Short rate-limit waits are handled automatically.
+**`OpenAI asked us to wait`** OpenAI's rate limit asked for a longer wait than `--max-wait` allows, so that prompt was marked failed instead of waiting. Run the same command again later, or raise `--max-wait`. Short rate-limit waits are handled automatically. New OpenAI accounts can have a low daily limit (for example 50 requests per day), and with the default repeat check 100 prompts need about 200 requests. Answers already received are kept, so run the same command again once the limit resets, or use `--repeat 0`.
 
 **`Couldn't find the job that created this model.`** The fine-tuning job may belong to another project or organization. Set `OPENAI_PROJECT_ID` (and `OPENAI_ORG_ID`) to the ones that trained the model and run again. Your fine-tune files are listed in `files-list.json`. Your answers are saved either way.
 
 **`Your key can't read`** A restricted key can be allowed to call your model but not to read fine-tuning jobs. Your answers are saved. To also save the job details, run again with a key that can read fine-tuning jobs and files.
 
-**`OpenAI wouldn't give back your training file.`** This is the usual case: OpenAI rarely allows training files to be downloaded. Find your own copy of the training JSONL and keep it with this folder.
+**`OpenAI wouldn't give back your training file.`** OpenAI refused the download. Free accounts always are ("downloading of fine-tune training files is disabled for free accounts"), and other refusals have been reported. Find your own copy of the training JSONL and keep it with this folder.
 
 **`OPENAI_BASE_URL is set but ignored`** Your shell has `OPENAI_BASE_URL` set, perhaps for another tool. fineport-baseline ignores it on purpose (see [Privacy](#privacy-and-your-key)). Nothing to fix.
 
@@ -216,14 +216,18 @@ Each heading below is how the message starts, word for word (after `Warning:` or
 
 ## Known limitations
 
-As of 2026-11-28, these have been tested only against a local imitation of the OpenAI API, not the real one. OpenAI's documentation doesn't settle them. They'll be updated after a test against the real API, before the first release.
+On 2026-12-01 the tool was run against the real OpenAI API with a base model (`gpt-4.1-mini`), since new fine-tunes can no longer be created. That confirmed:
 
-- **Training-file downloads:** community reports say OpenAI refuses training files (`400 Not allowed to download files of purpose: fine-tune`) and allows result files. The tool tries every file and records what happened.
-- **Restricted keys:** community reports say a key without a permission gets a 401 ("Missing scopes"). The tool treats a 401 on the job lookup or downloads as a warning, and on your model's answers as a stop.
-- **Fine-tuned model parameters:** OpenAI doesn't say whether fine-tuned GPT-4o / 4.1 models support `logprobs`, `top_logprobs` and `seed`, or accept `max_tokens`, `max_completion_tokens` or both. They're sent as you set them; if your model rejects one, those prompts fail with OpenAI's message.
-- **The `developer` role:** may not be accepted by fine-tuned GPT-4o / 4.1 models. It's sent unchanged, with a warning.
-- **Projects:** it's not confirmed whether OpenAI's job list only shows jobs from the key's own project. If the job isn't found, try `OPENAI_PROJECT_ID`.
-- **File sizes:** a download is only kept if its size matches what OpenAI's file details say. That they always match hasn't been confirmed.
+- **Requests and answers:** the request settings are accepted (`logprobs`, `seed`, `max_tokens`, `max_completion_tokens`, JSON mode, the `developer` role), every answer field the tool saves is returned, a bad line fails on its own, and re-runs send only what's missing.
+- **Errors:** a wrong model id stops the run; being out of credit stops it (`429`, `credit_balance_exhausted`); rate limits are retried, and a wait longer than `--max-wait` marks the prompt failed.
+- **Restricted keys:** a key without a permission gets a **401** ("Missing scopes"). The tool treats that as a warning on the job lookup and downloads, and keeps your answers.
+- **Files:** a paid account could download a training file, a free account was refused, the downloaded size matched OpenAI's file details, and a deleted file gives 404.
+
+Still unconfirmed, because they need a real fine-tuned model:
+
+- **Fine-tuned models may differ from base models.** If your fine-tune rejects a setting or the `developer` role, those prompts fail with OpenAI's message; the rest are saved.
+- **Files from a real fine-tuning job:** whether a training file that was used for a job, and its result files, can be downloaded. The test used a file the account uploaded itself.
+- **Projects:** whether OpenAI's job list only shows jobs from the key's own project. If the job isn't found, try `OPENAI_PROJECT_ID`.
 
 ## Then what?
 

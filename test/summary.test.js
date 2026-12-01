@@ -96,6 +96,7 @@ test('fatal: the reason first, and what to do', () => {
     '  - Fix the problem and run the same command again to continue. The 40 answers saved so far are kept.',
   ].join('\n'));
   assert.match(formatSummary({ ...r, ok: 1 }), /The 1 answer saved so far is kept\./);
+  assert.match(formatSummary({ ...r, ok: 0, failed: 0 }), /run the same command again to continue\. No answers were saved yet\.$/);
 });
 
 test('one failed prompt: singular wording', () => {

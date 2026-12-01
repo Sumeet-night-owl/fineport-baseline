@@ -66,7 +66,8 @@ function nextSteps(r) {
   const steps = [];
   if (r.outcome === 'stopped') {
     const n = r.ok + r.failed;
-    steps.push(`Fix the problem and run the same command again to continue. The ${plural(n, 'answer')} saved so far ${n === 1 ? 'is' : 'are'} kept.`);
+    const kept = n === 0 ? 'No answers were saved yet.' : `The ${plural(n, 'answer')} saved so far ${n === 1 ? 'is' : 'are'} kept.`;
+    steps.push(`Fix the problem and run the same command again to continue. ${kept}`);
     return steps;
   }
   if (r.outcome === 'interrupted') steps.push('Run the same command again to continue.');

@@ -48,7 +48,7 @@ test('against the mock: every scenario and probe is reported, uploads are delete
   assert.match(report, /- Commit: [0-9a-f]{40}/);
   assert.match(report, /- Exit code: \*\*2\*\* \(expected: 2/, 'the made-up model stops the run');
   assert.match(report, /\| reference \| ok \|/);
-  assert.match(report, /GET \/fine_tuning\/jobs \(restricted key\) \| 401 \| invalid_request_error \/ missing_scope/);
+  assert.match(report, /GET \/fine_tuning\/jobs \(restricted key\) \| 401 \| invalid_request_error \/ {2}\/ You have insufficient permissions/);
   assert.match(report, /GET \/files\/\{id\}\/content \| 200 \|.*equal: true; Content-Length sent: true/);
   assert.match(report, /after honoured: true/);
   assert.match(report, /DELETE \/files\/\{id\} \| 200 \|.*\| deleted \|/);
@@ -102,4 +102,5 @@ test('the leak check finds a key in any file the run wrote, even base64-encoded,
   assert.deepEqual(leaks(fresh(), `the key: ${KEY}`, [KEY]), ['smoke-report.md (in memory)']);
   assert.deepEqual(leaks(fresh(), `restricted ${RESTRICTED}`, [KEY, RESTRICTED]), ['smoke-report.md (in memory)'], 'both keys are checked');
   assert.equal(scrub('Incorrect API key provided: sk-proj-abc1********wxyz.'), 'Incorrect API key provided: sk-***');
+  assert.equal(scrub('Rate limit reached in organization org-AbCdEf123456 (project proj_ZyXw98765432) on requests'), 'Rate limit reached in organization org-*** (project proj_***) on requests');
 });

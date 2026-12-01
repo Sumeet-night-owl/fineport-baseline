@@ -204,7 +204,7 @@ test('a fatal error mid-run: exit 2, the message, and answers received so far ar
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Your OpenAI account is out of credit/);
   assert.match(r.stderr, /^Stopped: Your OpenAI account is out of credit/m);
-  assert.match(r.stderr, /- Fix the problem and run the same command again to continue\. The \d+ answers? saved so far (are|is) kept\./);
+  assert.match(r.stderr, /- Fix the problem and run the same command again to continue\. (The [1-9]\d* answers? saved so far (are|is) kept|No answers were saved yet)\./);
   assert.doesNotMatch(r.stderr, /fineport\.ai/, 'no parity link after a stop');
   assert.ok(existsSync(join(out, 'answers.jsonl')));
   assert.ok(chatCount(mock) <= 4, 'no new prompts after the fatal error');
