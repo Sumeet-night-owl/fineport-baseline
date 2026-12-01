@@ -107,11 +107,12 @@ test('403 on the jobs list: recorded and warned, no files list', async (t) => {
 });
 
 test('401 from a restricted key (missing scopes) is not fatal on lookups', async (t) => {
-  const script = [{ path: jobsPath, status: 401, json: oaErr('You have insufficient permissions for this operation. Missing scopes: api.fine_tuning.jobs.read.', 'invalid_request_error', 'missing_scope') }];
+  // The real API's answer to a restricted key (live check 2026-12-01): 401, code null.
+  const script = [{ path: jobsPath, status: 401, json: oaErr('You have insufficient permissions for this operation. Missing scopes: api.fine_tuning.jobs.read.', 'invalid_request_error') }];
   const { warnings, lookup } = await setup(t, { script });
   const block = await lookup();
   assert.equal(block.error.status, 401);
-  assert.equal(block.error.code, 'missing_scope');
+  assert.equal(block.error.code, null);
   assert.match(warnings[0], /^Your key can't read fine-tuning jobs \(a restricted key without fine-tuning read access, or a key from another project\?\)/);
 });
 

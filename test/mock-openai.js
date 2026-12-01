@@ -18,8 +18,12 @@
 //   with code "slow_down"; the client must not depend on either type value.
 // - 400 file download refused: "Not allowed to download files of purpose:
 //   fine-tune", type "invalid_request_error". community.openai.com/t/11952
-// - 403 missing scope, 404 unknown route/file, 500/503: from memory of real
-//   responses, not verified. FIN-25's live smoke test checks what it can.
+// - Live check 2026-12-01 (FIN-25): a restricted key gets 401 "Missing
+//   scopes: ..." with code null; a free account's training-file download
+//   gets 400 "...downloading of fine-tune training files is disabled for free
+//   accounts."; a deleted file gets 404 "No such File object: <id>"; a daily
+//   rate limit is a 429 with type "requests", code "rate_limit_exceeded".
+// - 500/503: from memory of real responses, not verified.
 import http from 'node:http';
 
 export const MOCK_MODEL = 'ft:gpt-4o-mini-2024-07-18:acme::abc123';
@@ -231,7 +235,8 @@ export async function createMock(options = {}) {
     }
     if (o.restrictedKey && req.headers.authorization === `Bearer ${o.restrictedKey}` && /^\/v1\/(fine_tuning|files)/.test(pathname)) {
       const scope = pathname.startsWith('/v1/files') ? 'api.files.read' : 'api.fine_tuning.jobs.read';
-      return send(res, 401, err(`You have insufficient permissions for this operation. Missing scopes: ${scope}.`, 'invalid_request_error', 'missing_scope'));
+      // As the real API answered on 2026-12-01: 401, code null (FIN-25).
+      return send(res, 401, err(`You have insufficient permissions for this operation. Missing scopes: ${scope}.`, 'invalid_request_error'));
     }
     const scripted = script.findIndex((s) => s.path === pathname);
     if (scripted !== -1) return serveScripted(req, res, script.splice(scripted, 1)[0]);

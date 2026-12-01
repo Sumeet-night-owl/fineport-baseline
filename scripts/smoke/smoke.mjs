@@ -64,10 +64,12 @@ const replaceAll = (text, from, to) => (from ? text.split(from).join(to) : text)
 /**
  * Make text safe for the report: OpenAI sometimes echoes a masked key
  * ("sk-proj-abc*****wxyz"), so every sk- token and Bearer value goes, and so
- * do local paths.
+ * do organization and project ids and local paths.
  */
 export const scrub = (text) => {
-  let t = String(text ?? '').replace(/sk-[A-Za-z0-9_*.\-]+/g, 'sk-***').replace(/Bearer\s+\S+/g, 'Bearer ***');
+  let t = String(text ?? '').replace(/sk-[A-Za-z0-9_*.\-]+/g, 'sk-***').replace(/Bearer\s+\S+/g, 'Bearer ***')
+    // OpenAI's rate-limit messages name the organization; not secret, but personal.
+    .replace(/\borg-[A-Za-z0-9]{6,}/g, 'org-***').replace(/\bproj_[A-Za-z0-9]{6,}/g, 'proj_***');
   for (const [from, to] of places) t = replaceAll(t, from, to);
   return t;
 };
