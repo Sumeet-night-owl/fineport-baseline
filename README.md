@@ -40,6 +40,21 @@ You need Node.js 18 or newer and your fine-tuned model's id (it starts with `ft:
 
 The answers are saved in `./fineport-baseline/`. If the run stops for any reason, run the same command again: it continues where it left off and doesn't pay for answers it already has.
 
+## Not sure what you have? Run `inventory` first
+
+```sh
+npx fineport-baseline inventory
+```
+
+It lists every fine-tuned model your key can see, its base model, when it shuts down, and whether its training and validation files still exist at OpenAI. It then tells you what to save before the shutdown. It needs only your key (no prompts file), sends no chat requests so it costs nothing, and downloads nothing.
+
+The list is also saved in `./fineport-inventory/inventory.json` (format: [FORMAT.md](FORMAT.md#inventoryjson)). Use `--out <dir>` for another folder, or `--json` to print it instead of the table. File names appear only in that file, never on the terminal, since they can name customers or projects.
+
+- **A model marked "job not visible to this key"** is one your key can use but whose fine-tuning job it can't see, usually because it was trained in another project. Set `OPENAI_PROJECT_ID` (and `OPENAI_ORG_ID`) to that project to see its files.
+- **A restricted key** needs read access to fine-tuning jobs, models and files. Anything it can't read is skipped with a warning naming the missing permission.
+- **Last used:** not available. OpenAI only shows when a model was last used with an admin key, which this tool doesn't ask for.
+- **Shutdown dates** come from a table built into the tool, checked against OpenAI's [deprecations page](https://developers.openai.com/docs/deprecations) on the date in `inventory.json` (`shutdown_table.checked`).
+
 ## Why save a baseline
 
 Once your fine-tune is shut down, nobody can ask it anything again. If you later move to another model, the only way to know whether the new one is as good is to compare it with what the old one actually said. This folder is that record.

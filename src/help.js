@@ -5,6 +5,10 @@ Usage:
   npx fineport-baseline --model ft:gpt-4o-mini-2024-07-18:acme::abc123 --prompts prompts.jsonl
   # answers are saved in ./fineport-baseline/
 
+  npx fineport-baseline inventory
+  # lists your fine-tunes, when they shut down and whether their training
+  # files still exist (read-only, no charges). See inventory --help.
+
 Required:
   --model <id>            your fine-tuned model id (starts with ft:)
   --prompts <file>        JSONL file, one prompt per line
@@ -32,4 +36,31 @@ Environment:
   OPENAI_PROJECT_ID       optional, sent as the OpenAI-Project header
 
 More: https://github.com/Sumeet-night-owl/fineport-baseline#readme
+`;
+
+export const INVENTORY_HELP = `fineport-baseline inventory: list your fine-tuned models, when they shut down,
+and whether their training and validation files still exist at OpenAI.
+
+Read-only and free: it only reads your fine-tuning jobs, models and file
+details. It sends no chat requests and downloads nothing.
+
+Usage:
+  export OPENAI_API_KEY=sk-...
+  npx fineport-baseline inventory
+  # the list is also saved in ./fineport-inventory/inventory.json
+
+Options:
+  --out <dir>             output folder (default ./fineport-inventory, created if missing)
+  --json                  print inventory.json to stdout instead of the table
+  -h, --help              show this help
+
+Environment:
+  OPENAI_API_KEY          required; only ever sent to api.openai.com, never saved
+  OPENAI_ORG_ID           optional, sent as the OpenAI-Organization header
+  OPENAI_PROJECT_ID       optional, sent as the OpenAI-Project header
+
+A restricted key needs read access to fine-tuning jobs, models and files
+(api.fine_tuning.jobs.read, api.model.read, api.files.read).
+
+More: https://github.com/Sumeet-night-owl/fineport-baseline#not-sure-what-you-have-run-inventory-first
 `;

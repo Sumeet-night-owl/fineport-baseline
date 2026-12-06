@@ -40,7 +40,7 @@ function lastUserText(messages) {
   return '';
 }
 
-function seedFiles() {
+function seedFiles(namePrefix = '') {
   const training = '{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}\n'.repeat(3);
   const validation = '{"messages":[{"role":"user","content":"yo"},{"role":"assistant","content":"hey"}]}\n';
   const result = 'step,train_loss,train_accuracy\n1,1.25,0.5\n2,0.75,0.75\n';
@@ -50,12 +50,13 @@ function seedFiles() {
     ['file-result1', 'step_metrics.csv', 'fine-tune-results', result],
   ];
   return new Map(rows.map(([id, filename, purpose, content]) => [id, {
-    meta: { id, object: 'file', bytes: Buffer.byteLength(content), created_at: 1716000000, filename, purpose, status: 'processed' },
+    meta: { id, object: 'file', bytes: Buffer.byteLength(content), created_at: 1716000000, filename: `${namePrefix}${filename}`, purpose, status: 'processed' },
     content,
   }]));
 }
 
-function seedJobs({ model, jobPage, jobsPerPage, noJob }) {
+function seedJobs({ model, jobPage, jobsPerPage, noJob, noJobs, extraJobs }) {
+  if (noJobs) return [...extraJobs];
   const target = (jobPage - 1) * jobsPerPage + 3; // index of our job in the newest-first list
   const count = jobPage * jobsPerPage + 5; // always at least one page after it
   return Array.from({ length: count }, (_, i) => {
@@ -77,7 +78,7 @@ function seedJobs({ model, jobPage, jobsPerPage, noJob }) {
       seed: 42,
       error: null,
     };
-  });
+  }).concat(extraJobs);
 }
 
 /**
@@ -92,7 +93,15 @@ export async function createMock(options = {}) {
     refuseDownloadIds: [], dropConnectionOnDownload: null, script: [], changingAnswerMarker: null, expectKey: null, answerMarker: null, filesPerPage: Infinity,
     // restrictedKey: a key that may call chat but gets 401 "Missing scopes" on
     // /fine_tuning and /files, like a restricted OpenAI key (FIN-25).
-    restrictedKey: null, ...options,
+    restrictedKey: null,
+    // inventory (FIN-28): jobsPageSize caps a jobs page below the requested
+    // limit (to test paging without hundreds of jobs); noJobs serves no jobs
+    // at all; extraJobs are appended to the seeded ones; extraModels are
+    // added to GET /models; modelsMissingScope / filesMissingScope answer
+    // that endpoint with 401 "Missing scopes" for every key; fileNamePrefix
+    // is put in front of every seeded filename.
+    jobsPageSize: 100, noJobs: false, extraJobs: [], extraModels: [], modelsMissingScope: false, filesMissingScope: false, fileNamePrefix: '',
+    ...options,
   };
   // Scripted responses, served in order to matching requests before the
   // normal behaviour. Each: { path = '/v1/chat/completions', status = 200,
@@ -101,7 +110,7 @@ export async function createMock(options = {}) {
   // never finishes the body.
   const script = o.script.map((s) => ({ path: '/v1/chat/completions', status: 200, ...s }));
   const jobs = seedJobs(o);
-  const files = seedFiles();
+  const files = seedFiles(o.fileNamePrefix);
   const requests = [];
   const timers = new Set();
   let inFlight = 0, maxInFlight = 0, chatCalls = 0, completionId = 0, uploads = 0;
@@ -179,10 +188,22 @@ export async function createMock(options = {}) {
     if (o.jobsForbidden) {
       return send(res, 403, err('You have insufficient permissions for this operation. Missing scopes: api.fine_tuning.jobs.read.', 'invalid_request_error'));
     }
-    const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
+    const limit = Math.max(1, Math.min(100, o.jobsPageSize, Number(query.limit) || 20));
     const start = query.after ? jobs.findIndex((j) => j.id === query.after) + 1 : 0;
     const data = jobs.slice(start, start + limit);
     send(res, 200, { object: 'list', data, has_more: start + limit < jobs.length });
+  }
+
+  // GET /models: a few base models, every succeeded job's fine-tune, and extraModels.
+  function listModels(res) {
+    if (o.modelsMissingScope) {
+      return send(res, 401, err('You have insufficient permissions for this operation. Missing scopes: api.model.read.', 'invalid_request_error'));
+    }
+    const base = ['gpt-4o-mini-2024-07-18', 'gpt-4.1-2025-04-14'].map((id) => ({ id, object: 'model', created: 1715000000, owned_by: 'system' }));
+    const tuned = jobs.filter((j) => j.status === 'succeeded' && j.fine_tuned_model)
+      .map((j) => ({ id: j.fine_tuned_model, object: 'model', created: j.finished_at, owned_by: 'org-mock' }));
+    const extra = o.extraModels.map((id, i) => ({ id, object: 'model', created: 1716500000 - i, owned_by: 'org-other' }));
+    send(res, 200, { object: 'list', data: [...base, ...tuned, ...extra] });
   }
 
   function checkpoints(res, jobId) {
@@ -238,12 +259,16 @@ export async function createMock(options = {}) {
       // As the real API answered on 2026-12-01: 401, code null (FIN-25).
       return send(res, 401, err(`You have insufficient permissions for this operation. Missing scopes: ${scope}.`, 'invalid_request_error'));
     }
+    if (o.filesMissingScope && pathname.startsWith('/v1/files')) {
+      return send(res, 401, err('You have insufficient permissions for this operation. Missing scopes: api.files.read.', 'invalid_request_error'));
+    }
     const scripted = script.findIndex((s) => s.path === pathname);
     if (scripted !== -1) return serveScripted(req, res, script.splice(scripted, 1)[0]);
     if (o.slowMs) await sleep(o.slowMs);
     let m;
     if (req.method === 'POST' && pathname === '/v1/chat/completions') return chat(res, body);
     if (req.method === 'GET' && pathname === '/v1/fine_tuning/jobs') return listJobs(res, query);
+    if (req.method === 'GET' && pathname === '/v1/models') return listModels(res);
     if (req.method === 'GET' && (m = pathname.match(/^\/v1\/fine_tuning\/jobs\/([^/]+)\/checkpoints$/))) return checkpoints(res, m[1]);
     if (req.method === 'GET' && pathname === '/v1/files') {
       // Pages with `after` (the last file id), filesPerPage at a time.

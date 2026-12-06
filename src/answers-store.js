@@ -81,17 +81,26 @@ async function syncDir(dir) {
   } catch { /* not supported everywhere; the data itself is already synced */ }
 }
 
-/** Create the output folder (0700) and its .gitignore, or check an existing one. */
-async function prepareFolder(outDir, label, warn) {
+/**
+ * Create the output folder (0700) and its .gitignore, or check an existing one.
+ * Also used by `inventory` (FIN-28), with its own .gitignore text and wording.
+ * @param {string} outDir
+ * @param {object} options
+ * @param {string} options.label how to name the folder in messages
+ * @param {(message: string) => void} options.warn
+ * @param {string} [options.gitignore] contents for a new .gitignore
+ * @param {string} [options.holds] what the folder holds, for the permissions warning
+ */
+export async function prepareFolder(outDir, { label, warn, gitignore = GITIGNORE, holds = 'production prompts and answers' }) {
   const existing = await stat(outDir).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
   if (existing === null) {
     await mkdir(outDir, { recursive: true, mode: 0o700 });
   } else if (POSIX && (existing.mode & 0o077) !== 0) {
     // Never loosen or change permissions on a folder the user already has.
-    warn(`${label} can be read by other users on this computer (mode ${(existing.mode & 0o777).toString(8)}). It holds production prompts and answers; consider chmod 700.`);
+    warn(`${label} can be read by other users on this computer (mode ${(existing.mode & 0o777).toString(8)}). It holds ${holds}; consider chmod 700.`);
   }
   try {
-    await writeFile(join(outDir, '.gitignore'), GITIGNORE, { flag: 'wx', mode: 0o600 });
+    await writeFile(join(outDir, '.gitignore'), gitignore, { flag: 'wx', mode: 0o600 });
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
   }
@@ -123,7 +132,7 @@ export async function openStore(outDir, { prompts, model, label = outDir, warn =
     }
   }
 
-  await prepareFolder(outDir, label, warn);
+  await prepareFolder(outDir, { label, warn });
   if (answersBuffer !== null) {
     answersBuffer = await repairTail(answersPath, answersBuffer, warn, file);
     latest.clear();

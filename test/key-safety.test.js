@@ -351,3 +351,55 @@ test('the fine-tuning lookup (FIN-16): 401 and 403 that echo the key, then a fil
     assertNoLeaks(`lookup ${name}`, r, out, [mock]);
   }
 });
+
+// ---------- inventory (FIN-28) ----------
+
+const FILENAME_MARKER = 'FILENAME-MARKER-6d0b44';
+
+test('inventory: happy path, --json, and a filename that never reaches the terminal', async (t) => {
+  const dir = fresh();
+  const mock = await mockFor(t, { jobsPerPage: 2, fileNamePrefix: `${FILENAME_MARKER}-`, extraModels: ['ft:gpt-4.1-2025-04-14:other::zzz'] });
+  const out = join(dir, 'inv');
+  const r = await run(['inventory', '--out', out], { mock });
+  assert.equal(r.status, 0, r.stderr);
+  assertNoLeaks('inventory', r, out, [mock]);
+  assert.ok(!r.stderr.includes(FILENAME_MARKER), 'filenames stay off the terminal');
+  assert.ok(readFileSync(join(out, 'inventory.json'), 'utf8').includes(FILENAME_MARKER), 'filenames are saved');
+
+  const json = await run(['inventory', '--out', join(dir, 'inv-json'), '--json'], { mock });
+  assert.equal(json.status, 0, json.stderr);
+  assertNoLeaks('inventory --json', json, join(dir, 'inv-json'), [mock]);
+  assert.ok(!json.stderr.includes(FILENAME_MARKER));
+});
+
+test('inventory: 401 and 403 that echo the key on jobs, models and file details are redacted everywhere', async (t) => {
+  const dir = fresh();
+  const echo = (path, status) => ({ path, status, json: { error: { message: `Key ${KEY} is missing scopes: api.x.read`, type: 'invalid_request_error', param: null, code: null } } });
+  const cases = [
+    ['jobs 401', [echo('/v1/fine_tuning/jobs', 401)]],
+    ['jobs 403', [echo('/v1/fine_tuning/jobs', 403)]],
+    ['models 401', [echo('/v1/models', 401)]],
+    ['file 403', [echo('/v1/files/file-train1', 403)]],
+    ['file 401 and models 403', [echo('/v1/files/file-train1', 401), echo('/v1/models', 403)]],
+  ];
+  for (const [name, script] of cases) {
+    const mock = await mockFor(t, { jobsPerPage: 1, script });
+    const out = join(dir, `inv-${name.replace(/\W+/g, '-')}`);
+    const r = await run(['inventory', '--out', out], { mock });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(r.stderr, /Warning: /, name);
+    assertNoLeaks(`inventory ${name}`, r, out, [mock]);
+  }
+});
+
+test('inventory: every endpoint refuses the key (exit 2, nothing written), and nothing listening', async (t) => {
+  const mock = await mockFor(t, { unauthorized: true });
+  const out = join(fresh(), 'inv');
+  const r = await run(['inventory', '--out', out], { mock });
+  assert.equal(r.status, 2, r.stderr);
+  assertNoLeaks('inventory all refused', r, out, [mock], { expectFiles: false });
+
+  const offline = await run(['inventory', '--out', join(fresh(), 'inv')], { env: { FINEPORT_TEST_BASE_URL: OFFLINE } });
+  assert.equal(offline.status, 2);
+  assertNoLeaks('inventory offline', offline, fresh(), [], { expectFiles: false });
+});

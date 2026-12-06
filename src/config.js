@@ -33,22 +33,24 @@ const OPTIONS = {
 };
 
 const HELP_HINT = 'Run fineport-baseline --help to see all options.';
+const INVENTORY_HELP_HINT = 'Run fineport-baseline inventory --help to see its options.';
 
 class UsageError extends Error {}
 
 /** Turn parseArgs' errors into one-line messages that say what's wrong, then how to fix it. */
-function argsError(e) {
+function argsError(e, options = OPTIONS) {
   const quoted = /'([^']+)'/.exec(e.message)?.[1]?.replace(/ <value>$/, '');
   switch (e.code) {
     case 'ERR_PARSE_ARGS_UNKNOWN_OPTION':
       return `Unknown option ${quoted}. ${HELP_HINT}`;
     case 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE':
-      return OPTIONS[quoted?.replace(/^--/, '')]?.type === 'boolean'
+      return options[quoted?.replace(/^--/, '')]?.type === 'boolean'
         ? `${quoted} doesn't take a value. Use just ${quoted}.`
         : /ambiguous/.test(e.message)
           ? `${quoted} needs a value. To pass a value starting with "-", write ${quoted}=<value>.`
           : `${quoted} needs a value, e.g. ${quoted} <value>. ${HELP_HINT}`;
     case 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL':
+      if (quoted === 'inventory') return 'inventory must come first: fineport-baseline inventory [--out <dir>] [--json].';
       return `Unexpected argument "${quoted}". Every option needs a --name, e.g. --prompts ${quoted}.`;
     default:
       return `${e.message}. ${HELP_HINT}`;
@@ -99,14 +101,90 @@ const missingKeyMessage = [
   'These ask for the key without showing it or saving it in your shell history.',
 ].join('\n');
 
+/** The missing-key result, or null when OPENAI_API_KEY is set. Shared by both commands. */
+function missingKey(env) {
+  if (!env.OPENAI_API_KEY?.trim()) return { ok: false, message: missingKeyMessage, exitCode: 2 };
+  return null;
+}
+
+/** OpenAI-Organization / OpenAI-Project headers from the environment. */
+function envHeaders(env) {
+  const headers = {};
+  if (env.OPENAI_ORG_ID?.trim()) headers['OpenAI-Organization'] = env.OPENAI_ORG_ID.trim();
+  if (env.OPENAI_PROJECT_ID?.trim()) headers['OpenAI-Project'] = env.OPENAI_PROJECT_ID.trim();
+  return headers;
+}
+
+/** Warnings about the environment, shared by both commands. */
+function envWarnings(env) {
+  const warnings = [];
+  if (env.OPENAI_BASE_URL) {
+    warnings.push("OPENAI_BASE_URL is set but ignored: fineport-baseline only talks to api.openai.com, so your key can't be sent to a proxy and the answers come from your real fine-tune.");
+  }
+  return warnings;
+}
+
+function checkOutDir(outDir, flag = '--out') {
+  const out = statSync(outDir, { throwIfNoEntry: false });
+  if (out && !out.isDirectory()) throw new UsageError(`${flag} must be a folder, but ${outDir} is a file. Choose another ${flag}.`);
+}
+
+const INVENTORY_OPTIONS = {
+  out: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+
+/**
+ * `fineport-baseline inventory [--out <dir>] [--json]` (FIN-28, BASE-0011).
+ * @returns {{ ok: true, action: 'inventory-help' }
+ *         | { ok: true, action: 'inventory', config: object, warnings: string[] }
+ *         | { ok: false, message: string, exitCode: number }}
+ */
+export function parseInventoryConfig(argv, env) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: INVENTORY_OPTIONS, strict: true, allowPositionals: false }));
+  } catch (e) {
+    const message = argsError(e, INVENTORY_OPTIONS).replace(HELP_HINT, INVENTORY_HELP_HINT);
+    return { ok: false, message, exitCode: 2 };
+  }
+  if (values.help) return { ok: true, action: 'inventory-help' };
+  try {
+    const config = {
+      outDir: values.out ?? './fineport-inventory',
+      json: values.json === true,
+      // Fixed for inventory: a handful of small, free GETs, so it gives up
+      // sooner than the recorder (BASE-0011).
+      timeoutMs: 60_000,
+      maxRetries: 2,
+      maxWaitMs: 60_000,
+      baseUrl: baseUrl(env),
+      extraHeaders: {},
+    };
+    const noKey = missingKey(env);
+    if (noKey) return noKey;
+    checkOutDir(config.outDir);
+    config.extraHeaders = envHeaders(env);
+    return { ok: true, action: 'inventory', config, warnings: envWarnings(env) };
+  } catch (e) {
+    if (e instanceof UsageError) return { ok: false, message: e.message, exitCode: 2 };
+    throw e;
+  }
+}
+
 /**
  * @param {string[]} argv arguments after the script name
  * @param {Record<string, string | undefined>} env
  * @returns {{ ok: true, action: 'help' | 'version' }
  *         | { ok: true, action: 'run', config: object, warnings: string[] }
+ *         | ReturnType<typeof parseInventoryConfig>
  *         | { ok: false, message: string, exitCode: number }}
  */
 export function parseConfig(argv, env) {
+  // The recorder takes no positional arguments, so a first argument of
+  // "inventory" can only mean the subcommand (BASE-0011).
+  if (argv[0] === 'inventory') return parseInventoryConfig(argv.slice(1), env);
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: false }));
@@ -138,20 +216,16 @@ export function parseConfig(argv, env) {
       extraHeaders: {},
     };
 
-    if (!env.OPENAI_API_KEY?.trim()) return { ok: false, message: missingKeyMessage, exitCode: 2 };
+    const noKey = missingKey(env);
+    if (noKey) return noKey;
 
     requireFile('--prompts', config.promptsPath);
     if (config.systemPromptPath !== null) requireFile('--system', config.systemPromptPath);
-    const out = statSync(config.outDir, { throwIfNoEntry: false });
-    if (out && !out.isDirectory()) throw new UsageError(`--out must be a folder, but ${config.outDir} is a file. Choose another --out.`);
+    checkOutDir(config.outDir);
 
-    if (env.OPENAI_ORG_ID?.trim()) config.extraHeaders['OpenAI-Organization'] = env.OPENAI_ORG_ID.trim();
-    if (env.OPENAI_PROJECT_ID?.trim()) config.extraHeaders['OpenAI-Project'] = env.OPENAI_PROJECT_ID.trim();
+    config.extraHeaders = envHeaders(env);
 
-    const warnings = [];
-    if (env.OPENAI_BASE_URL) {
-      warnings.push("OPENAI_BASE_URL is set but ignored: fineport-baseline only talks to api.openai.com, so your key can't be sent to a proxy and the answers come from your real fine-tune.");
-    }
+    const warnings = envWarnings(env);
     if (!config.model.startsWith('ft:')) {
       warnings.push(`--model ${config.model} doesn't start with "ft:". This doesn't look like a fine-tuned model id.`);
     }

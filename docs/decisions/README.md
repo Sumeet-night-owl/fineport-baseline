@@ -22,5 +22,6 @@ Open and needs-review rows are listed first.
 | [BASE-0008](BASE-0008-fine-tuning-lookup-never-stops-the-run.md) | The fine-tuning job lookup never stops the run, and never replaces an earlier result with a worse one | accepted | recorder | 2026-11-27 |
 | [BASE-0009](BASE-0009-file-downloads-are-checked-and-never-lost.md) | File downloads are checked before they count, and a saved file is never lost to a later run | accepted | recorder | 2026-11-27 |
 | [BASE-0010](BASE-0010-terminal-output-is-plain-ascii.md) | Terminal output is plain ASCII, with no symbols option | accepted | recorder | 2026-11-27 |
+| [BASE-0011](BASE-0011-inventory-is-a-read-only-subcommand.md) | inventory is a read-only subcommand; shutdown dates come from the job's base model; filenames stay off the terminal | accepted | cli | 2026-12-06 |
 
 Dates are when the decision was made (from the code or commit), not when the record was written.
