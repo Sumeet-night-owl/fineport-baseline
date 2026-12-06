@@ -208,9 +208,9 @@ test('render: filenames never appear on the terminal', () => {
 });
 
 test('render: values from OpenAI go through printable()', () => {
-  const inv = buildInventory({ jobs: [job(1, { fine_tuned_model: 'ft:gpt-4o-mini-2024-07-18:a\u001b[2J::x', model: 'gpt-4o-mini‮' })], models: [], today: TODAY });
+  const inv = buildInventory({ jobs: [job(1, { fine_tuned_model: 'ft:gpt-4o-mini-2024-07-18:a\u001b[2J::x', model: 'gpt-4o-mini\u202e' })], models: [], today: TODAY });
   const text = renderInventory(inv);
-  assert.ok(!text.includes('\u001b') && !text.includes('‮'));
+  assert.ok(!text.includes('\u001b') && !text.includes('\u202e'));
   assert.match(text, /\\u001b\[2J/);
   assert.match(text, ASCII);
 });
