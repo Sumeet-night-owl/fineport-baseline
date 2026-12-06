@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sumeet-night-owl/fineport-baseline/schema/inventory.v1.schema.json",
+  "title": "fineport.inventory.v1",
+  "description": "inventory.json, written by `fineport-baseline inventory`: every fine-tuned model the key can see, when it shuts down, and whether its training and validation files still exist at OpenAI. See FORMAT.md. Every field is always present; fields that don't apply are null.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "format",
+    "tool",
+    "created_at",
+    "today",
+    "base_url_host",
+    "shutdown_table",
+    "jobs_list_complete",
+    "counts",
+    "models",
+    "errors"
+  ],
+  "properties": {
+    "format": {
+      "const": "fineport.inventory.v1"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "fineport-baseline"
+        },
+        "version": {
+          "description": "fineport-baseline version that wrote this file.",
+          "type": "string"
+        }
+      }
+    },
+    "created_at": {
+      "description": "When the file was written, ISO 8601 UTC.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "today": {
+      "description": "The UTC date days_left counts from, YYYY-MM-DD.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "base_url_host": {
+      "description": "Hostname of the API base URL: api.openai.com in real runs.",
+      "type": "string"
+    },
+    "shutdown_table": {
+      "description": "Which version of the built-in shutdown table was used.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "checked",
+        "source"
+      ],
+      "properties": {
+        "checked": {
+          "description": "Date the table was last checked against the source, YYYY-MM-DD.",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "source": {
+          "description": "URL of OpenAI's deprecations page.",
+          "type": "string"
+        }
+      }
+    },
+    "jobs_list_complete": {
+      "description": "false when the job list couldn't be read, or was cut short (50-page cap, or OpenAI repeated a page).",
+      "type": "boolean"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "fine_tunes",
+        "failed_or_cancelled_jobs",
+        "training_files_gone"
+      ],
+      "properties": {
+        "fine_tunes": {
+          "description": "Entries in models.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_or_cancelled_jobs": {
+          "description": "Jobs with status failed or cancelled. They aren't listed in models.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "training_files_gone": {
+          "description": "Entries whose training_file.status is gone.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "models": {
+      "description": "One entry per fine-tuned model: first those from succeeded jobs (newest job first), then ft: models from GET /models that no visible job produced (newest first).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "model",
+          "base_model",
+          "base_model_from",
+          "job_id",
+          "job_visible",
+          "checkpoint_of",
+          "shutdown",
+          "hyperparameters",
+          "training_file",
+          "validation_file"
+        ],
+        "properties": {
+          "model": {
+            "description": "The fine-tuned model id (starts with ft:).",
+            "type": "string"
+          },
+          "base_model": {
+            "description": "The base model: the job's model field, or the <base> part of the ft: id when the job isn't visible. null if neither gives one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_model_from": {
+            "description": "Where base_model came from.",
+            "enum": [
+              "job",
+              "model_id",
+              null
+            ]
+          },
+          "job_id": {
+            "description": "The fine-tuning job that produced the model (for a checkpoint, its parent job), or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_visible": {
+            "description": "Whether this key can see the job. false usually means the model belongs to another project.",
+            "type": "boolean"
+          },
+          "checkpoint_of": {
+            "description": "For a checkpoint model (id ending :ckpt-step-N) of a visible job: the job's final model id. Otherwise null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shutdown": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "date",
+              "status",
+              "days_left"
+            ],
+            "properties": {
+              "date": {
+                "description": "Shutdown date of the base model, YYYY-MM-DD, or null if the table doesn't list it.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "status": {
+                "description": "scheduled: date is today or later. shut_down: date has passed. unknown: the base model isn't in the table.",
+                "enum": [
+                  "scheduled",
+                  "shut_down",
+                  "unknown"
+                ]
+              },
+              "days_left": {
+                "description": "Days from today to date (0 on the day and after it), or null when unknown.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "hyperparameters": {
+            "description": "Epochs, batch size and learning-rate multiplier from the job, or null when the job isn't visible or names none. Nothing else from the job's settings is kept.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "required": [
+              "n_epochs",
+              "batch_size",
+              "learning_rate_multiplier"
+            ],
+            "properties": {
+              "n_epochs": {
+                "description": "Number, \"auto\", or null.",
+                "type": [
+                  "integer",
+                  "number",
+                  "string",
+                  "null"
+                ]
+              },
+              "batch_size": {
+                "description": "Number, \"auto\", or null.",
+                "type": [
+                  "integer",
+                  "number",
+                  "string",
+                  "null"
+                ]
+              },
+              "learning_rate_multiplier": {
+                "description": "Number, \"auto\", or null.",
+                "type": [
+                  "integer",
+                  "number",
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "training_file": {
+            "description": "The job's training file, or null when the job isn't visible or names none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "required": [
+              "id",
+              "status",
+              "filename",
+              "bytes",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "description": "OpenAI file id, from the job.",
+                "type": "string"
+              },
+              "status": {
+                "description": "exists: GET /files/{id} returned it. gone: 404, the file no longer exists at OpenAI. unknown: any other answer (see reason).",
+                "enum": [
+                  "exists",
+                  "gone",
+                  "unknown"
+                ]
+              },
+              "filename": {
+                "description": "The file's name from its details, or null. Can name customers or projects, so it's never printed on the terminal.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bytes": {
+                "description": "Size from the file's details, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "reason": {
+                "description": "Why the status is unknown (HTTP status and OpenAI's message), or null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "validation_file": {
+            "description": "The job's validation file, or null when the job isn't visible or names none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "required": [
+              "id",
+              "status",
+              "filename",
+              "bytes",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "description": "OpenAI file id, from the job.",
+                "type": "string"
+              },
+              "status": {
+                "description": "exists: GET /files/{id} returned it. gone: 404, the file no longer exists at OpenAI. unknown: any other answer (see reason).",
+                "enum": [
+                  "exists",
+                  "gone",
+                  "unknown"
+                ]
+              },
+              "filename": {
+                "description": "The file's name from its details, or null. Can name customers or projects, so it's never printed on the terminal.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bytes": {
+                "description": "Size from the file's details, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "reason": {
+                "description": "Why the status is unknown (HTTP status and OpenAI's message), or null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "errors": {
+      "description": "Requests that failed: at most one entry per endpoint. Same shape as an answer record's error, plus the endpoint.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "endpoint",
+          "source",
+          "type",
+          "status",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "endpoint": {
+            "description": "jobs (GET /fine_tuning/jobs), models (GET /models) or files (GET /files/{id}; the first failure of several).",
+            "enum": [
+              "jobs",
+              "models",
+              "files"
+            ]
+          },
+          "source": {
+            "enum": [
+              "openai",
+              "fineport"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

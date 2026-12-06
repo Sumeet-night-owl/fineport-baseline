@@ -27,11 +27,12 @@ const LOOKUP = { authFatal: false };
 
 /**
  * Page through a list endpoint until `match` finds an item, the list ends, a
- * page doesn't move the cursor forward, or `maxPages` is reached.
+ * page doesn't move the cursor forward, or `maxPages` is reached. Also used by
+ * `inventory` (src/inventory.js, FIN-28) to read every job.
  * @returns {Promise<{ found: object | null, items: object[], pages: number, error: object | null,
  *   capped: boolean, stuck: boolean, hasMore: boolean }>}
  */
-async function pageThrough(client, base, { match = () => false, maxPages, signal }) {
+export async function pageThrough(client, base, { match = () => false, maxPages, signal }) {
   const items = [];
   let after = null;
   let pages = 0;

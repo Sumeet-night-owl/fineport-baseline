@@ -11,6 +11,7 @@ The JSON Schemas in [`schema/`](schema/) define the same fields as the tables be
 | `answers.jsonl` (each line) | [`schema/answer.v1.schema.json`](schema/answer.v1.schema.json) |
 | `repeats.jsonl` (each line) | [`schema/repeat.v1.schema.json`](schema/repeat.v1.schema.json) |
 | `manifest.json` | [`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json) |
+| `inventory.json` (from `fineport-baseline inventory`, its own format `fineport.inventory.v1`) | [`schema/inventory.v1.schema.json`](schema/inventory.v1.schema.json) |
 
 The schemas use JSON Schema draft 2020-12.
 
@@ -481,6 +482,182 @@ Other differences don't stop a resume:
 - A changed prompts file (`prompts_file.sha256`) prints a warning. The per-prompt `request_sha256` check re-sends only the prompts that changed.
 - `concurrency`, `max_retries`, `timeout_sec`, `max_wait_sec`, `repeat` and `skip_files` only affect how the run is carried out. The manifest records the latest run's values.
 
+## inventory.json
+
+`fineport-baseline inventory` (BASE-0011) writes one file, `inventory.json`, in its own folder. It's a separate format, **`fineport.inventory.v1`**, with its own version: a change to it never changes `fineport.baseline.v1`, and the other way round. The [Validation](#validation) and [Compatibility rules](#compatibility-rules) apply to it in the same way, with `fineport.inventory.v2` as its breaking-change version.
+
+```
+<inventory out>/                # default ./fineport-inventory
+  inventory.json                # the list below
+  .gitignore                    # contains `*` so the folder is never committed
+```
+
+- On POSIX systems the folder is created with mode `0700` and the files in it with mode `0600`. `.gitignore` is only written if the folder doesn't already have one.
+- Written atomically (temporary file, then rename), pretty-printed with 2-space indentation, and replaced on every run. `--json` prints the same object to stdout and still writes the file.
+- Never written when nothing could be read (both the job list and the model list failed); that run exits with `2`.
+- **Never contains** file contents, the API key, or any job setting other than epochs, batch size and learning-rate multiplier. **Does contain** filenames from OpenAI's file details. They can name customers or projects, so the terminal never shows them.
+- Every request is a GET: `GET /fine_tuning/jobs` (paged like the job lookup: `limit=100`, `after`, at most 50 pages, stops if a page doesn't move forward), `GET /models`, and `GET /files/{id}` for each succeeded job's training and validation file. No chat requests and no downloads.
+- The shutdown date comes from a table built into the tool (`src/shutdowns.js`), keyed on the job's base model (`model`), or the `<base>` part of the `ft:` id when the job isn't visible. `shutdown_table` says when the table was last checked against OpenAI's deprecations page.
+
+<!-- fields:inventory -->
+| Field | Type | Notes |
+| -- | -- | -- |
+| `format` | `"fineport.inventory.v1"` |  |
+| `tool` | object |  |
+| `tool.name` | `"fineport-baseline"` |  |
+| `tool.version` | string | fineport-baseline version that wrote this file. |
+| `created_at` | string | When the file was written, ISO 8601 UTC. |
+| `today` | string | The UTC date days_left counts from, YYYY-MM-DD. |
+| `base_url_host` | string | Hostname of the API base URL: api.openai.com in real runs. |
+| `shutdown_table` | object | Which version of the built-in shutdown table was used. |
+| `shutdown_table.checked` | string | Date the table was last checked against the source, YYYY-MM-DD. |
+| `shutdown_table.source` | string | URL of OpenAI's deprecations page. |
+| `jobs_list_complete` | boolean | false when the job list couldn't be read, or was cut short (50-page cap, or OpenAI repeated a page). |
+| `counts` | object |  |
+| `counts.fine_tunes` | integer ≥ 0 | Entries in models. |
+| `counts.failed_or_cancelled_jobs` | integer ≥ 0 | Jobs with status failed or cancelled. They aren't listed in models. |
+| `counts.training_files_gone` | integer ≥ 0 | Entries whose training_file.status is gone. |
+| `models` | array | One entry per fine-tuned model: first those from succeeded jobs (newest job first), then ft: models from GET /models that no visible job produced (newest first). |
+| `models[].model` | string | The fine-tuned model id (starts with ft:). |
+| `models[].base_model` | string or null | The base model: the job's model field, or the `<base>` part of the `ft:` id when the job isn't visible. `null` if neither gives one. |
+| `models[].base_model_from` | `"job"`, `"model_id"` or null | Where base_model came from. |
+| `models[].job_id` | string or null | The fine-tuning job that produced the model (for a checkpoint, its parent job), or null. |
+| `models[].job_visible` | boolean | Whether this key can see the job. false usually means the model belongs to another project. |
+| `models[].checkpoint_of` | string or null | For a checkpoint model (id ending :ckpt-step-N) of a visible job: the job's final model id. Otherwise null. |
+| `models[].shutdown` | object |  |
+| `models[].shutdown.date` | string or null | Shutdown date of the base model, YYYY-MM-DD, or null if the table doesn't list it. |
+| `models[].shutdown.status` | `"scheduled"`, `"shut_down"` or `"unknown"` | scheduled: date is today or later. shut_down: date has passed. unknown: the base model isn't in the table. |
+| `models[].shutdown.days_left` | integer ≥ 0 or null | Days from today to date (0 on the day and after it), or null when unknown. |
+| `models[].hyperparameters` | object or null | Epochs, batch size and learning-rate multiplier from the job, or null when the job isn't visible or names none. Nothing else from the job's settings is kept. |
+| `models[].hyperparameters.n_epochs` | number or string or null | Number, "auto", or null. |
+| `models[].hyperparameters.batch_size` | number or string or null | Number, "auto", or null. |
+| `models[].hyperparameters.learning_rate_multiplier` | number or string or null | Number, "auto", or null. |
+| `models[].training_file` | object or null | The job's training file, or null when the job isn't visible or names none. |
+| `models[].training_file.id` | string | OpenAI file id, from the job. |
+| `models[].training_file.status` | `"exists"`, `"gone"` or `"unknown"` | exists: GET /files/{id} returned it. gone: 404, the file no longer exists at OpenAI. unknown: any other answer (see reason). |
+| `models[].training_file.filename` | string or null | The file's name from its details, or null. Can name customers or projects, so it's never printed on the terminal. |
+| `models[].training_file.bytes` | integer ≥ 0 or null | Size from the file's details, or null. |
+| `models[].training_file.reason` | string or null | Why the status is unknown (HTTP status and OpenAI's message), or null. |
+| `models[].validation_file` | object or null | The job's validation file, or null when the job isn't visible or names none. |
+| `models[].validation_file.id` | string | OpenAI file id, from the job. |
+| `models[].validation_file.status` | `"exists"`, `"gone"` or `"unknown"` | exists: GET /files/{id} returned it. gone: 404, the file no longer exists at OpenAI. unknown: any other answer (see reason). |
+| `models[].validation_file.filename` | string or null | The file's name from its details, or null. Can name customers or projects, so it's never printed on the terminal. |
+| `models[].validation_file.bytes` | integer ≥ 0 or null | Size from the file's details, or null. |
+| `models[].validation_file.reason` | string or null | Why the status is unknown (HTTP status and OpenAI's message), or null. |
+| `errors` | array | Requests that failed: at most one entry per endpoint. Same shape as an answer record's error, plus the endpoint. |
+| `errors[].endpoint` | `"jobs"`, `"models"` or `"files"` | jobs (GET /fine_tuning/jobs), models (GET /models) or files (GET /files/{id}; the first failure of several). |
+| `errors[].source` | `"openai"` or `"fineport"` |  |
+| `errors[].type` | string or null |  |
+| `errors[].status` | integer or null |  |
+| `errors[].code` | string or null |  |
+| `errors[].message` | string |  |
+<!-- /fields:inventory -->
+
+### Example inventory
+
+A key that sees two fine-tunes from its own project, one from another project, and one failed job:
+
+<!-- example:inventory -->
+```json
+{
+  "format": "fineport.inventory.v1",
+  "tool": {
+    "name": "fineport-baseline",
+    "version": "0.2.0"
+  },
+  "created_at": "2026-12-06T10:15:00.000Z",
+  "today": "2026-12-06",
+  "base_url_host": "api.openai.com",
+  "shutdown_table": {
+    "checked": "2026-12-06",
+    "source": "https://developers.openai.com/docs/deprecations"
+  },
+  "jobs_list_complete": true,
+  "counts": {
+    "fine_tunes": 3,
+    "failed_or_cancelled_jobs": 1,
+    "training_files_gone": 1
+  },
+  "models": [
+    {
+      "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+      "base_model": "gpt-4o-mini-2024-07-18",
+      "base_model_from": "job",
+      "job_id": "ftjob-abc123",
+      "job_visible": true,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": {
+        "n_epochs": 3,
+        "batch_size": 1,
+        "learning_rate_multiplier": 1.8
+      },
+      "training_file": {
+        "id": "file-train1",
+        "status": "exists",
+        "filename": "support-train.jsonl",
+        "bytes": 482113,
+        "reason": null
+      },
+      "validation_file": {
+        "id": "file-valid1",
+        "status": "exists",
+        "filename": "support-valid.jsonl",
+        "bytes": 51200,
+        "reason": null
+      }
+    },
+    {
+      "model": "ft:gpt-4.1-2025-04-14:acme:support:def456",
+      "base_model": "gpt-4.1-2025-04-14",
+      "base_model_from": "job",
+      "job_id": "ftjob-def456",
+      "job_visible": true,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": {
+        "n_epochs": "auto",
+        "batch_size": "auto",
+        "learning_rate_multiplier": "auto"
+      },
+      "training_file": {
+        "id": "file-train2",
+        "status": "gone",
+        "filename": null,
+        "bytes": null,
+        "reason": null
+      },
+      "validation_file": null
+    },
+    {
+      "model": "ft:gpt-4o-2024-08-06:acme:legacy:xyz999",
+      "base_model": "gpt-4o-2024-08-06",
+      "base_model_from": "model_id",
+      "job_id": null,
+      "job_visible": false,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": null,
+      "training_file": null,
+      "validation_file": null
+    }
+  ],
+  "errors": []
+}
+```
+
 ## Compatibility rules
 
 - **Readers must ignore unknown fields**, in every object at every level. The schemas allow additional properties for this reason. See [Validation](#validation).
@@ -537,3 +714,12 @@ Live check against api.openai.com on **2026-12-01** (FIN-25, `scripts/smoke/smok
 - **Restricted keys:** a key without a permission gets **401**, type `invalid_request_error`, code **`null`** (not `missing_scope`), message "You have insufficient permissions for this operation. Missing scopes: api.fine_tuning.jobs.read" (or `api.files.read`). The same happens on the jobs list, file details and file content.
 - **Files:** a paid account could download a `purpose=fine-tune` file it had uploaded (200, with `Content-Length`). The body size equalled the metadata `bytes`. A free account got 400 "To help mitigate abuse, downloading of fine-tune training files is disabled for free accounts." `GET /files` honours `after` and `has_more`. A deleted file gives 404 "No such File object: <id>". **Unconfirmed:** downloads of a training file that a real fine-tuning job used, and of `fine-tune-results` files.
 - **Jobs list:** 200 with no jobs on an organization that never fine-tuned. **Unconfirmed:** project scoping.
+
+Inventory (`fineport-baseline inventory`, FIN-28), checked on **2026-12-06** against OpenAI's deprecations page, RBAC guide, models reference and help center:
+
+- **Shutdown dates** (<https://developers.openai.com/docs/deprecations>): `gpt-4o-2024-08-06`, `gpt-4o-2024-11-20`, `gpt-4o-mini-2024-07-18`, `gpt-4.1-2025-04-14` and `gpt-4.1-mini-2025-04-14` shut down on 2027-01-14. `gpt-4.1-nano` (and `-2025-04-14`), `gpt-3.5-turbo`, `gpt-3.5-turbo-0125`, `gpt-4-0613` and `ft-o4-mini-2025-04-16` were removed on 2026-10-23; `gpt-3.5-turbo-1106`, `babbage-002` and `davinci-002` on 2026-09-28. Older `gpt-3.5-turbo-*` snapshots aren't listed; the table gives them the family's date (2026-10-23). The page says "Fine-tuned versions of the models listed above follow the same shutdown schedule as their underlying base models." New self-serve fine-tuning jobs can't be created after 2026-12-15.
+- **Restricted-key permissions** (<https://developers.openai.com/api/docs/guides/rbac>): `GET /models` needs `api.model.read` ("if requesting /v1/models, the API key must have api.model.read assigned to it"). Files use `api.files.read`. The guide's table names the fine-tuning permission ("Fine-tuning", read) without its scope string; `api.fine_tuning.jobs.read` comes from FIN-25's live 401 message.
+- **`GET /models` and projects: unconfirmed.** The reference says it "Lists the currently available models" with no mention of projects. The help center says "Only project members and organization owners can see the fine-tuned models ... created or added within that project" and "Fine-tuned models in the Default project are an exception: they can be accessed from other projects" (<https://help.openai.com/en/articles/8867743-assign-api-key-permissions>). So a project key probably sees its own project's fine-tunes plus the Default project's; not tested live. A model listed with "job not visible to this key" is one way this shows up.
+- **`GET /models` fields:** `id`, `created`, `object`, `owned_by`, and `shutdown_date` ("The date when the model will shut down, or null if not announced"). The tool doesn't use `shutdown_date`: the shutdown date comes from the base model (BASE-0011).
+- **Last-used dates:** no API without an admin key returns when a model was last used. The models list has no such field, and usage data needs organization-level access. So inventory doesn't show it.
+

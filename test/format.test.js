@@ -10,6 +10,7 @@ const clone = (v) => structuredClone(v);
 const answerSchema = readJson('../schema/answer.v1.schema.json');
 const repeatSchema = readJson('../schema/repeat.v1.schema.json');
 const manifestSchema = readJson('../schema/manifest.v1.schema.json');
+const inventorySchema = readJson('../schema/inventory.v1.schema.json');
 const formatMd = readFileSync(new URL('../FORMAT.md', import.meta.url), 'utf8');
 
 const answerOk = readJson('./fixtures/answer-ok.json');
@@ -17,6 +18,7 @@ const answerFailed = readJson('./fixtures/answer-failed.json');
 const answerMissingId = readJson('./fixtures/answer-missing-id.json');
 const repeatOk = readJson('./fixtures/repeat-ok.json');
 const manifest = readJson('./fixtures/manifest.json');
+const inventory = readJson('./fixtures/inventory.json');
 
 // The recorder's tests validate strictly: no field FORMAT.md doesn't define.
 const STRICT = { strict: true };
@@ -188,6 +190,7 @@ test('v1.0 fields are all required; only fields listed as added later in v1 may 
   assertRequiredSet(answerSchema, 'answer');
   assertRequiredSet(repeatSchema, 'repeat');
   assertRequiredSet(manifestSchema, 'manifest');
+  assertRequiredSet(inventorySchema, 'inventory');
 });
 
 test('repeat schema is the answer schema plus repeat_of_id and repeat_index', () => {
@@ -214,6 +217,31 @@ test('FORMAT.md manifest table matches manifest.v1.schema.json field-for-field',
 test('FORMAT.md examples are valid and match the fixtures', () => {
   assert.deepEqual(formatMdExample('answer'), answerOk);
   assert.deepEqual(formatMdExample('manifest'), manifest);
+  assert.deepEqual(formatMdExample('inventory'), inventory);
+});
+
+// ---------- inventory.json (fineport.inventory.v1, FIN-28) ----------
+
+test('inventory.json fixture is valid (strict)', () => {
+  assert.deepEqual(validate(inventorySchema, inventory, STRICT), []);
+});
+
+test('FORMAT.md inventory table matches inventory.v1.schema.json field-for-field', () => {
+  assert.deepEqual(formatMdFields('inventory').sort(), fieldPaths(inventorySchema).sort());
+});
+
+test('invalid inventory values are reported with nested paths', () => {
+  const inv = clone(inventory);
+  inv.format = 'fineport.baseline.v1';
+  inv.models[0].shutdown.status = 'retired';
+  inv.models[0].training_file.status = 'deleted';
+  inv.errors.push({ endpoint: 'chat', source: 'openai', type: null, status: 500, code: null, message: 'x' });
+  assert.deepEqual(validate(inventorySchema, inv), [
+    '$.format: must be "fineport.inventory.v1", got "fineport.baseline.v1"',
+    '$.models[0].shutdown.status: must be one of "scheduled", "shut_down", "unknown", got "retired"',
+    '$.models[0].training_file.status: must be one of "exists", "gone", "unknown", got "deleted"',
+    '$.errors[0].endpoint: must be one of "jobs", "models", "files", got "chat"',
+  ]);
 });
 
 test('FORMAT.md request_sha256 test vectors match src/canonical-json.js', () => {

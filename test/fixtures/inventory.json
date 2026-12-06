@@ -1,0 +1,97 @@
+{
+  "format": "fineport.inventory.v1",
+  "tool": {
+    "name": "fineport-baseline",
+    "version": "0.2.0"
+  },
+  "created_at": "2026-12-06T10:15:00.000Z",
+  "today": "2026-12-06",
+  "base_url_host": "api.openai.com",
+  "shutdown_table": {
+    "checked": "2026-12-06",
+    "source": "https://developers.openai.com/docs/deprecations"
+  },
+  "jobs_list_complete": true,
+  "counts": {
+    "fine_tunes": 3,
+    "failed_or_cancelled_jobs": 1,
+    "training_files_gone": 1
+  },
+  "models": [
+    {
+      "model": "ft:gpt-4o-mini-2024-07-18:acme::abc123",
+      "base_model": "gpt-4o-mini-2024-07-18",
+      "base_model_from": "job",
+      "job_id": "ftjob-abc123",
+      "job_visible": true,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": {
+        "n_epochs": 3,
+        "batch_size": 1,
+        "learning_rate_multiplier": 1.8
+      },
+      "training_file": {
+        "id": "file-train1",
+        "status": "exists",
+        "filename": "support-train.jsonl",
+        "bytes": 482113,
+        "reason": null
+      },
+      "validation_file": {
+        "id": "file-valid1",
+        "status": "exists",
+        "filename": "support-valid.jsonl",
+        "bytes": 51200,
+        "reason": null
+      }
+    },
+    {
+      "model": "ft:gpt-4.1-2025-04-14:acme:support:def456",
+      "base_model": "gpt-4.1-2025-04-14",
+      "base_model_from": "job",
+      "job_id": "ftjob-def456",
+      "job_visible": true,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": {
+        "n_epochs": "auto",
+        "batch_size": "auto",
+        "learning_rate_multiplier": "auto"
+      },
+      "training_file": {
+        "id": "file-train2",
+        "status": "gone",
+        "filename": null,
+        "bytes": null,
+        "reason": null
+      },
+      "validation_file": null
+    },
+    {
+      "model": "ft:gpt-4o-2024-08-06:acme:legacy:xyz999",
+      "base_model": "gpt-4o-2024-08-06",
+      "base_model_from": "model_id",
+      "job_id": null,
+      "job_visible": false,
+      "checkpoint_of": null,
+      "shutdown": {
+        "date": "2027-01-14",
+        "status": "scheduled",
+        "days_left": 39
+      },
+      "hyperparameters": null,
+      "training_file": null,
+      "validation_file": null
+    }
+  ],
+  "errors": []
+}
