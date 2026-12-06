@@ -90,7 +90,7 @@ test('local links point at files that exist', () => {
 
 test('the quick start command works against the mock', async (t) => {
   const command = fences('sh').find((b) => b.includes('npx fineport-baseline'));
-  const args = command.trim().replace(/^npx fineport-baseline /, '').split(/\s+/);
+  const args = command.trim().replace(/^npx fineport-baseline@\S+ /, '').split(/\s+/);
   assert.equal(args[args.indexOf('--model') + 1], MOCK_MODEL, 'the README model id is the mock model');
   const dir = fresh();
   const prompts = fences('jsonl')[0];
@@ -98,6 +98,16 @@ test('the quick start command works against the mock', async (t) => {
   const r = await runCli([...args, '--out', join(dir, 'fineport-baseline')], { mock: await mockFor(t), cwd: dir });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /\nDone in \d+s\.\n/);
+});
+
+test('every npx command in the README is pinned to the version in package.json (FIN-21)', () => {
+  const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
+  const commands = [...readme.matchAll(/npx fineport-baseline(\S*)/g)];
+  assert.ok(commands.length >= 2, 'the README has npx commands');
+  for (const [whole, suffix] of commands) assert.equal(suffix, `@${version}`, `"${whole}" should be npx fineport-baseline@${version}`);
+  // The quick start's run command is one of them.
+  const quickStart = readme.slice(readme.indexOf('## Quick start'), readme.indexOf('## Not sure what you have'));
+  assert.match(quickStart, new RegExp(`npx fineport-baseline@${version.replace(/\./g, '\\.')} --model `));
 });
 
 // ---------- privacy claims ----------

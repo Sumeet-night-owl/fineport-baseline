@@ -17,9 +17,13 @@ jobs:
         os: [ubuntu-latest]
         node: [18, 20, 22, 24]
         # Windows: compaction renames over answers.jsonl, which can fail there
-        # if a handle is still open (FIN-13). One Node version is enough.
+        # if a handle is still open (FIN-13). macOS: file modes and signals
+        # behave like Linux, but paths and the filesystem don't (FIN-21).
+        # One Node version is enough for each.
         include:
           - os: windows-latest
+            node: 22
+          - os: macos-latest
             node: 22
     steps:
       - uses: actions/checkout@v4

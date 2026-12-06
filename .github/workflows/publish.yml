@@ -1,0 +1,56 @@
+# Publish to npm when a version tag (v*) is pushed (FIN-21).
+#
+# Uses npm trusted publishing (OIDC): no npm token is stored anywhere. npm
+# checks that this workflow, in this repository, asked to publish. Provenance
+# is generated automatically, so --provenance isn't needed. It's only
+# generated for a public repository, so this workflow refuses to run while
+# the repository is private.
+#
+# Requirements (docs.npmjs.com/trusted-publishers, checked 2026-12-06):
+# - npm CLI 11.5.1 or later and Node 22.14.0 or later;
+# - `id-token: write`; GitHub-hosted runners only;
+# - package.json `repository.url` must exactly match this repository;
+# - on npmjs.com, the package's trusted publisher must name this repository
+#   and the workflow file `publish.yml`.
+name: publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC)
+    steps:
+      - name: Refuse to publish from a private repository (no provenance)
+        if: github.event.repository.private
+        run: |
+          echo "This repository is private: npm wouldn't generate provenance. Make it public, then push the tag again."
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match package.json version $version."
+            exit 1
+          fi
+      - name: Use npm 11.5.1 or later (trusted publishing)
+        run: |
+          npm install -g "npm@^11.5.1"
+          npm --version
+      # Zero dependencies, so there's nothing to install.
+      - run: npm test
+      - run: npm publish --access public
