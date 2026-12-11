@@ -1,5 +1,7 @@
 # fineport-baseline
 
+[![npm provenance](https://img.shields.io/badge/npm-provenance-blue)](https://www.npmjs.com/package/fineport-baseline)
+
 OpenAI shuts down GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini on **Jan 14, 2027**, and fine-tunes of those models go with them. Save your fine-tuned model's answers while you still can.
 
 fineport-baseline sends your real prompts to your fine-tuned model once and saves every answer, with enough detail to compare a replacement model against it later. It runs on your machine, talks only to OpenAI, and has no dependencies.
@@ -185,6 +187,7 @@ Problems with the job lookup or the file downloads never change the exit code: y
 - **`OPENAI_BASE_URL` is ignored.** The tool only talks to api.openai.com, so a proxy set in your shell can't receive your key, and the answers come from your real fine-tune.
 - **Nothing from your prompts or answers is printed.** The terminal only shows counts, ids and file names, so logs and screenshots of a run don't leak your data.
 - **Small, no dependencies.** It installs nothing else, and you can read all of its source in [bin/](bin/) and [src/](src/).
+- **Every npm release is built by this repository's CI.** It carries a signed provenance statement that names the commit and the GitHub Actions run that built it. You can see it under Provenance on the [npm page](https://www.npmjs.com/package/fineport-baseline).
 
 **The output folder contains your production prompts and your model's answers.** On macOS and Linux, the tool makes it readable by your user account only. On Windows it uses the folder's normal permissions. It adds a `.gitignore` so the folder isn't committed by accident, and never uploads it. Keep it somewhere safe, remove sensitive data before sharing it with anyone, and delete it when you no longer need it.
 
@@ -249,6 +252,8 @@ Still unconfirmed, because they need a real fine-tuned model:
 Keep this folder and your own training JSONL somewhere safe. They're what you need to choose and test a replacement.
 
 OpenAI's deprecations page names `gpt-6-luna` as the replacement for these models. If you'd like help deciding, Fineport offers a free parity check at [https://fineport.ai](https://fineport.ai): we tune an open-weight model on your data, test a prompted GPT-6 Luna, and score both against the answers in this folder. If Luna alone is good enough, the report says so.
+
+Before you send us any data, read the [privacy policy](https://fineport.ai/privacy/). It says what we collect, how your files reach us, where they're processed and stored, and how long we keep them.
 
 ## License
 
