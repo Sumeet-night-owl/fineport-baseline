@@ -37,7 +37,7 @@ You need Node.js 18 or newer and your fine-tuned model's id (it starts with `ft:
 3. Run it, with your own model id in place of the example:
 
    ```sh
-   npx fineport-baseline@0.1.0 --model ft:gpt-4o-mini-2024-07-18:acme::abc123 --prompts prompts.jsonl
+   npx fineport-baseline@0.1.1 --model ft:gpt-4o-mini-2024-07-18:acme::abc123 --prompts prompts.jsonl
    ```
 
 The answers are saved in `./fineport-baseline/`. If the run stops for any reason, run the same command again: it continues where it left off and doesn't pay for answers it already has.
@@ -45,7 +45,7 @@ The answers are saved in `./fineport-baseline/`. If the run stops for any reason
 ## Not sure what you have? Run `inventory` first
 
 ```sh
-npx fineport-baseline@0.1.0 inventory
+npx fineport-baseline@0.1.1 inventory
 ```
 
 It lists every fine-tuned model your key can see, its base model, when it shuts down, and whether its training and validation files still exist at OpenAI. It then tells you what to save before the shutdown. It needs only your key (no prompts file), sends no chat requests so it costs nothing, and downloads nothing.
