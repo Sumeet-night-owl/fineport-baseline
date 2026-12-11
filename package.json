@@ -1,6 +1,6 @@
 {
   "name": "fineport-baseline",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Record a baseline of your OpenAI fine-tuned model's answers",
   "homepage": "https://fineport.ai",
   "type": "module",
