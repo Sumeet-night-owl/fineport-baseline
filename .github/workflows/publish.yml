@@ -1,4 +1,10 @@
-# Publish to npm when a version tag (v*) is pushed (FIN-21).
+# Stage a release on npm when a version tag (v*) is pushed (FIN-21).
+#
+# The workflow only stages the version (`npm stage publish`). It isn't public
+# until a maintainer approves it with 2FA, on npmjs.com (package page →
+# Staged Packages) or with `npm stage approve <stage-id>`. The trusted
+# publisher on npmjs.com allows only `npm stage publish`, so CI can't publish
+# directly.
 #
 # Uses npm trusted publishing (OIDC): no npm token is stored anywhere. npm
 # checks that this workflow, in this repository, asked to publish. Provenance
@@ -7,7 +13,7 @@
 # the repository is private.
 #
 # Requirements (docs.npmjs.com/trusted-publishers, checked 2026-12-06):
-# - npm CLI 11.5.1 or later and Node 22.14.0 or later;
+# - npm CLI 11.15.0 or later (staged publishing) and Node 22.14.0 or later;
 # - `id-token: write`; GitHub-hosted runners only;
 # - package.json `repository.url` must exactly match this repository;
 # - on npmjs.com, the package's trusted publisher must name this repository
@@ -47,10 +53,12 @@ jobs:
             echo "Tag $GITHUB_REF_NAME doesn't match package.json version $version."
             exit 1
           fi
-      - name: Use npm 11.5.1 or later (trusted publishing)
+      - name: Use npm 11.15.0 or later (staged publishing)
         run: |
-          npm install -g "npm@^11.5.1"
+          npm install -g "npm@^11.15.0"
           npm --version
       # Zero dependencies, so there's nothing to install.
       - run: npm test
-      - run: npm publish --access public
+      # Staged only: a maintainer approves it with 2FA before it's public.
+      # No --access: the package already exists and is public.
+      - run: npm stage publish
